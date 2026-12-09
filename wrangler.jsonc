@@ -13,7 +13,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/_raw/*"]
+    "run_worker_first": ["/_raw/*", "/api/*"]
   },
   // Wrangler auto-provisions the database on first deploy (no database_id needed).
   // After deploying once, apply the schema:

@@ -110,8 +110,14 @@ export function encodePathSegments(relPath: string): string {
     .join("/");
 }
 
-export async function readDotText(filePath: string): Promise<DotText | null> {
+export async function readDotText(filePath: string, realRoot?: string): Promise<DotText | null> {
   try {
+    if (realRoot) {
+      const resolved = await realpath(filePath).catch(() => null);
+      if (!resolved || (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep))) {
+        return null;
+      }
+    }
     const raw = await readFile(filePath, "utf8");
     const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const newlineIdx = normalized.indexOf("\n");
@@ -148,12 +154,25 @@ async function isInsideRoot(targetPath: string, realRoot: string): Promise<boole
 
 export async function scanTree(contentRoot: string): Promise<DirectoryNode> {
   const realRoot = await realpath(contentRoot);
-  return scanDirectory(realRoot, "", realRoot);
+  return scanDirectory(realRoot, "", realRoot, new Set([realRoot]));
 }
 
-async function scanDirectory(absDir: string, relPath: string, realRoot: string): Promise<DirectoryNode> {
-  const indexText = await readDotText(path.join(absDir, ".index.txt"));
-  const noDirComments = await fileExists(path.join(absDir, ".nodircomments"));
+async function scanDirectory(
+  absDir: string,
+  relPath: string,
+  realRoot: string,
+  visited: Set<string>,
+): Promise<DirectoryNode> {
+  const indexText = await readDotText(path.join(absDir, ".index.txt"), realRoot);
+
+  let noDirComments = false;
+  {
+    const nodirPath = path.join(absDir, ".nodircomments");
+    const resolved = await realpath(nodirPath).catch(() => null);
+    if (resolved && (resolved === realRoot || resolved.startsWith(realRoot + path.sep))) {
+      noDirComments = true;
+    }
+  }
 
   let dirThumbAbsPath: string | null = null;
   let dirThumbName: string | null = null;
@@ -189,13 +208,16 @@ async function scanDirectory(absDir: string, relPath: string, realRoot: string):
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
     const entryAbs = path.join(absDir, entry.name);
-    if (!(await isInsideRoot(entryAbs, realRoot))) continue;
+    const entryReal = await realpath(entryAbs).catch(() => null);
+    if (!entryReal || (entryReal !== realRoot && !entryReal.startsWith(realRoot + path.sep))) continue;
 
     const entryStat = await stat(entryAbs);
     const entryRel = relPath ? `${relPath}/${entry.name}` : entry.name;
 
     if (entryStat.isDirectory()) {
-      node.subdirs.push(await scanDirectory(entryAbs, entryRel, realRoot));
+      if (visited.has(entryReal)) continue;
+      visited.add(entryReal);
+      node.subdirs.push(await scanDirectory(entryAbs, entryRel, realRoot, visited));
       continue;
     }
 
@@ -203,7 +225,7 @@ async function scanDirectory(absDir: string, relPath: string, realRoot: string):
     const kind = classifyFile(entry.name);
     if (!kind) continue;
 
-    const meta = kind === "image" ? await readDotText(path.join(absDir, `.${entry.name}.txt`)) : null;
+    const meta = kind === "image" ? await readDotText(path.join(absDir, `.${entry.name}.txt`), realRoot) : null;
     const fileEntry: FileEntry = {
       name: entry.name,
       relPath: entryRel,

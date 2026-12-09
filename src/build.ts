@@ -43,7 +43,8 @@ const HEADERS_FILE = `/*
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 const MAX_ASSET_FILES = 20_000;
 
-async function copyEntry(file: FileEntry, outDir: string): Promise<void> {
+async function copyEntry(file: FileEntry, outDir: string, sizes: Record<string, number>): Promise<void> {
+  sizes[file.relPath] = file.size;
   if (file.size > MAX_ASSET_BYTES) {
     throw new Error(
       `"${file.relPath}" is ${Math.round(file.size / 1024 / 1024)} MiB — Cloudflare static assets are limited to 25 MiB per file on the free tier. Host oversized media externally (e.g. R2) or shrink it.`,
@@ -92,6 +93,7 @@ export async function buildSite(
     durationMs: 0,
   };
   const commentTargets: string[] = [];
+  const assetSizes: Record<string, number> = {};
 
   async function processDirectory(dir: DirectoryNode): Promise<void> {
     summary.directories++;
@@ -126,7 +128,7 @@ export async function buildSite(
       const img = dir.images[i];
       summary.images++;
       commentTargets.push(img.relPath);
-      await copyEntry(img, outDir);
+      await copyEntry(img, outDir, assetSizes);
       summary.filesCopied++;
 
       if (config.thumbnails.enabled) {
@@ -158,13 +160,13 @@ export async function buildSite(
     }
 
     for (const file of [...dir.audio, ...dir.video, ...dir.archives]) {
-      await copyEntry(file, outDir);
+      await copyEntry(file, outDir, assetSizes);
       summary.filesCopied++;
     }
 
     for (const file of [...dir.texts, ...dir.code]) {
       commentTargets.push(file.relPath);
-      await copyEntry(file, outDir);
+      await copyEntry(file, outDir, assetSizes);
       summary.filesCopied++;
       const textContent = await readFile(file.absPath, "utf8");
       const textHtml = renderTextPage({ config, dir, file, content: textContent });
@@ -183,6 +185,7 @@ export async function buildSite(
 
   commentTargets.sort();
   await writeFile(path.join(outDir, "_assets", "targets.json"), JSON.stringify(commentTargets), "utf8");
+  await writeFile(path.join(outDir, "_assets", "sizes.json"), JSON.stringify(assetSizes), "utf8");
 
   const outputFileCount = await countFiles(outDir);
   if (outputFileCount > MAX_ASSET_FILES) {

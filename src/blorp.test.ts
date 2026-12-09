@@ -8,6 +8,7 @@ import { buildSite } from "./build.ts";
 import { parseRangeHeader } from "./range.ts";
 import {
   handleCommentsRequest,
+  ipKey,
   maskIp,
   normalizeTarget,
   serveRawAsset,
@@ -168,16 +169,42 @@ describe("parseRangeHeader", () => {
 describe("serveRawAsset", () => {
   function rawAssets(body: string, status = 200): AssetsLike {
     return {
-      async fetch() {
-        return new Response(body, { status, headers: { "content-type": "video/mp4" } });
+      async fetch(req) {
+        if (new URL(req.url).pathname === "/_assets/sizes.json") {
+          // mirror real asset responses inside the worker: streamed, no content-length
+          return new Response(JSON.stringify({ "clip.mp4": body.length }), {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const p = new URL(req.url).pathname.toLowerCase();
+        const type = p.endsWith(".html")
+          ? "text/html; charset=utf-8"
+          : p.endsWith(".svg")
+            ? "image/svg+xml"
+            : p.endsWith(".xml")
+              ? "text/xml"
+              : "video/mp4";
+        return new Response(body, {
+          status,
+          headers: { "content-type": type },
+        });
       },
     };
   }
 
-  const req = (range?: string) =>
-    new Request("https://example.com/_raw/clip.mp4", {
+  const req = (range?: string, path = "/_raw/clip.mp4") =>
+    new Request(`https://example.com${path}`, {
       headers: range ? { range } : {},
     });
+
+  it("serves active file types as plain text even at /_raw/", async () => {
+    for (const path of ["/_raw/evil.html", "/_raw/evil.svg", "/_raw/evil.xml"]) {
+      const res = await serveRawAsset(req(undefined, path), rawAssets("<script>alert(1)</script>"));
+      assert.equal(res.headers.get("content-type"), "text/plain; charset=utf-8", path);
+    }
+    const safe = await serveRawAsset(req(undefined, "/_raw/photo.png"), rawAssets("x"));
+    assert.equal(safe.headers.get("content-type"), "video/mp4");
+  });
 
   it("passes through full responses with accept-ranges when no range requested", async () => {
     const res = await serveRawAsset(req(), rawAssets("0123456789"));
@@ -244,26 +271,22 @@ describe("worker comments API", () => {
                     .map((r) => ({ id: r.id, maskedIp: r.masked_ip, body: r.body, createdAt: r.created_at }));
                   return { results: results as T[] };
                 }
-                if (query.includes("ORDER BY id DESC")) {
-                  const target = String(values[0]);
-                  const limit = Number(values[1]);
-                  const results = rows
-                    .filter((r) => r.target === target)
-                    .slice(-limit)
-                    .reverse()
-                    .map((r) => ({ ipHash: r.author_ip_hash, body: r.body }));
-                  return { results: results as T[] };
-                }
                 throw new Error(`Unexpected query: ${query}`);
               },
               async first<T>() {
                 if (query.startsWith("INSERT INTO comments")) {
+                  // bind order: target, ipHash, maskedIp, body, target, ipHash, body, target, ipHash
+                  const [target, ipHash, maskedIp, body] = values.map(String);
+                  const recent3 = rows.filter((r) => r.target === target).slice(-3).reverse();
+                  const dupe = recent3.some((r) => r.author_ip_hash === ipHash && r.body === body);
+                  const sameIpCount = recent3.filter((r) => r.author_ip_hash === ipHash).length;
+                  if (dupe || sameIpCount >= 3) return null;
                   const row = {
                     id: seq++,
-                    target: String(values[0]),
-                    author_ip_hash: String(values[1]),
-                    masked_ip: String(values[2]),
-                    body: String(values[3]),
+                    target,
+                    author_ip_hash: ipHash,
+                    masked_ip: maskedIp,
+                    body,
                     created_at: "2026-12-09T00:00:00Z",
                   };
                   rows.push(row);
@@ -272,6 +295,15 @@ describe("worker comments API", () => {
                     maskedIp: row.masked_ip,
                     body: row.body,
                     createdAt: row.created_at,
+                  } as T;
+                }
+                if (query.includes("AS dupes")) {
+                  // bind order: target, ipHash, body, target, ipHash
+                  const [target, ipHash, body] = values.map(String);
+                  const recent3 = rows.filter((r) => r.target === target).slice(-3).reverse();
+                  return {
+                    dupes: recent3.filter((r) => r.author_ip_hash === ipHash && r.body === body).length,
+                    recent: recent3.filter((r) => r.author_ip_hash === ipHash).length,
                   } as T;
                 }
                 throw new Error(`Unexpected query: ${query}`);
@@ -286,6 +318,21 @@ describe("worker comments API", () => {
   it("masks IPv4 and IPv6 addresses and validates targets/bodies", () => {
     assert.equal(maskIp("203.0.113.42"), "203.0.113.x");
     assert.equal(maskIp("2001:db8:85a3::8a2e:370:7334"), "2001:db8:85a3::x");
+    // compressed forms never leak host bits beyond the /48 prefix
+    assert.equal(maskIp("2001:db8::dead:beef"), "2001:db8:0::x");
+    assert.equal(maskIp("2606:4700::6810:84e5"), "2606:4700:0::x");
+    // v4-mapped v6 is masked exactly like the plain IPv4
+    assert.equal(maskIp("::ffff:198.51.100.23"), "198.51.100.x");
+    assert.equal(maskIp("garbage"), "unknown");
+    assert.equal(maskIp(""), "unknown");
+
+    // ipKey: rotation inside a /48 (and a fortiori a /64) shares one identity
+    assert.equal(ipKey("2001:db8:dead:beef::1"), ipKey("2001:db8:dead:cafe::99"));
+    assert.notEqual(ipKey("2001:db8:dead::1"), ipKey("2001:db8:beaf::1"));
+    assert.equal(ipKey("::ffff:198.51.100.23"), ipKey("198.51.100.7"));
+    assert.equal(ipKey("198.51.100.7"), ipKey("198.51.100.200"));
+    assert.notEqual(ipKey("198.51.100.7"), ipKey("198.51.101.7"));
+
     assert.equal(normalizeTarget("../etc/passwd"), null);
     assert.equal(normalizeTarget("album/01.png"), "album/01.png");
     assert.equal(validateCommentBody("hello\nworld"), "hello world");
@@ -335,6 +382,52 @@ describe("worker comments API", () => {
     assert.equal(listData.comments.length, 4);
   });
 
+  it("rate-limits IPv6 rotation within a /48 as one identity", async () => {
+    const db = createMockDb();
+    const assets = fakeAssetsWithManifest(["album/01.png"]);
+    const postV6 = (body: string, ip: string) =>
+      handleCommentsRequest(
+        new Request("https://example.com/api/comments", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+          body: JSON.stringify({ target: "album/01.png", body }),
+        }),
+        { COMMENTS_DB: db, ASSETS: assets },
+      );
+
+    // three distinct posts from rotating addresses inside one /64 all share the budget
+    assert.equal((await postV6("one", "2001:db8:dead:beef::1")).status, 201);
+    assert.equal((await postV6("two", "2001:db8:dead:beef::2")).status, 201);
+    assert.equal((await postV6("three", "2001:db8:dead:beef::3")).status, 201);
+    assert.equal((await postV6("four", "2001:db8:dead:beef::4")).status, 429);
+    // a different /48 is a different identity
+    assert.equal((await postV6("five", "2001:db8:beaf::1")).status, 201);
+  });
+
+  it("rejects non-JSON content types and oversized bodies", async () => {
+    const db = createMockDb();
+    const assets = fakeAssetsWithManifest(["album/01.png"]);
+    const formPost = await handleCommentsRequest(
+      new Request("https://example.com/api/comments", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: '{"target":"album/01.png","body":"hi"}',
+      }),
+      { COMMENTS_DB: db, ASSETS: assets },
+    );
+    assert.equal(formPost.status, 415);
+
+    const bigPost = await handleCommentsRequest(
+      new Request("https://example.com/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target: "album/01.png", body: "x".repeat(5000) }),
+      }),
+      { COMMENTS_DB: db, ASSETS: assets },
+    );
+    assert.equal(bigPost.status, 413);
+  });
+
   it("rejects comments to targets not in the build manifest", async () => {
     const db = createMockDb();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
@@ -368,5 +461,48 @@ describe("worker comments API", () => {
       thrown = err;
     }
     assert.ok(thrown instanceof Error && String(thrown).includes("targets manifest unavailable"));
+  });
+});
+
+describe("buildSite symlink hardening", () => {
+  it("ignores dotfile symlinks escaping content/ and terminates on directory symlink loops", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "blorp-symtest-"));
+    const outsideFile = path.join(tmp, "outside-secret.txt");
+    const projectDir = path.join(tmp, "site");
+    const contentDir = path.join(projectDir, "content");
+
+    try {
+      await mkdir(path.join(contentDir, "album"), { recursive: true });
+      await writeFile(outsideFile, "SECRET_TITLE\nSECRET_BODY", "utf8");
+
+      // dotfile symlinks resolving outside content/ must be ignored, not followed
+      await symlink(outsideFile, path.join(contentDir, ".index.txt"));
+      await makePng(path.join(contentDir, "album", "01.png"), 320, 240, 10, 20, 30);
+      await symlink(outsideFile, path.join(contentDir, "album", ".01.png.txt"));
+      await symlink(outsideFile, path.join(contentDir, "album", ".nodircomments"));
+
+      // a symlink loop back to the content root must not recurse
+      await symlink(contentDir, path.join(contentDir, "album", "loop"));
+
+      const result = await buildSite(projectDir, { quiet: true });
+      assert.equal(result.images, 1);
+      assert.equal(result.directories, 2);
+
+      const rootHtml = await readFile(path.join(projectDir, "dist", "index.html"), "utf8");
+      assert.ok(!rootHtml.includes("SECRET_TITLE"), "dotfile symlink escape into .index.txt");
+      assert.ok(!rootHtml.includes("SECRET_BODY"));
+
+      const imgHtml = await readFile(path.join(projectDir, "dist", "_view", "album", "01.png.html"), "utf8");
+      assert.ok(!imgHtml.includes("SECRET_TITLE"), "dotfile symlink escape into image caption");
+
+      // .nodircomments symlinked outside must NOT count: comments stay enabled
+      const albumHtml = await readFile(path.join(projectDir, "dist", "album", "index.html"), "utf8");
+      assert.ok(albumHtml.includes("data-comments-target"), ".nodircomments escape should be ignored");
+
+      // the loop directory must not be published as a gallery directory
+      await assert.rejects(stat(path.join(projectDir, "dist", "album", "loop", "index.html")));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
   });
 });

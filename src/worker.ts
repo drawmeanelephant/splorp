@@ -1,4 +1,4 @@
-import { parseRangeHeader } from "./range.ts";
+import { parseRangeHeader, sliceByteStream } from "./range.ts";
 
 export interface CommentRecord {
   id: number;
@@ -28,18 +28,76 @@ const MAX_JSON_BYTES = 4096;
 const MAX_CONSECUTIVE_PER_IP = 3;
 const TARGETS_MANIFEST_PATH = "/_assets/targets.json";
 
+export function expandIpv6(ip: string): string[] | null {
+  let input = ip.trim().toLowerCase();
+  if (!input.includes(":")) return null;
+
+  let embeddedV4: string | null = null;
+  const lastGroup = input.split(":").pop() || "";
+  if (lastGroup.includes(".")) {
+    const octets = lastGroup.split(".");
+    if (octets.length !== 4 || octets.some((o) => !/^\d{1,3}$/.test(o) || Number(o) > 255)) return null;
+    embeddedV4 =
+      ((Number(octets[0]) << 8) | Number(octets[1])).toString(16) +
+      ":" +
+      ((Number(octets[2]) << 8) | Number(octets[3])).toString(16);
+    input = input.slice(0, input.length - lastGroup.length) + embeddedV4;
+  }
+
+  const doubleColon = input.indexOf("::");
+  let groups: string[];
+  if (doubleColon === -1) {
+    groups = input.split(":");
+    if (groups.length !== 8) return null;
+  } else {
+    const left = input.slice(0, doubleColon).split(":").filter(Boolean);
+    const right = input.slice(doubleColon + 2).split(":").filter(Boolean);
+    const missing = 8 - left.length - right.length;
+    if (missing < 1) return null;
+    groups = [...left, ...Array(missing).fill("0"), ...right];
+  }
+
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => g.replace(/^0+(?=[0-9a-f])/, ""));
+}
+
+function ipv4Octets(ip: string): string[] | null {
+  const octets = ip.trim().split(".");
+  if (octets.length !== 4 || octets.some((o) => !/^\d{1,3}$/.test(o) || Number(o) > 255)) return null;
+  return octets;
+}
+
+function embeddedV4Mapped(ip: string): string | null {
+  const lower = ip.trim().toLowerCase();
+  if (!lower.startsWith("::ffff:")) return null;
+  const tail = lower.slice("::ffff:".length);
+  return ipv4Octets(tail) ? tail : null;
+}
+
 export function maskIp(ip: string): string {
   const trimmed = ip.trim();
   if (!trimmed) return "unknown";
-  if (trimmed.includes(":")) {
-    const parts = trimmed.split(":").filter(Boolean);
-    return parts.length >= 2 ? `${parts.slice(0, 3).join(":")}::x` : "::x";
-  }
-  const octets = trimmed.split(".");
-  if (octets.length === 4) {
-    return `${octets[0]}.${octets[1]}.${octets[2]}.x`;
-  }
+
+  const v4mapped = embeddedV4Mapped(trimmed);
+  const v4 = ipv4Octets(v4mapped ?? trimmed);
+  if (v4) return `${v4[0]}.${v4[1]}.${v4[2]}.x`;
+
+  const hextets = expandIpv6(trimmed);
+  if (hextets) return `${hextets[0]}:${hextets[1]}:${hextets[2]}::x`;
+
   return "unknown";
+}
+
+export function ipKey(ip: string): string {
+  const trimmed = ip.trim();
+  const v4mapped = embeddedV4Mapped(trimmed);
+  const v4 = ipv4Octets(v4mapped ?? trimmed);
+  if (v4) return `${v4[0]}.${v4[1]}.${v4[2]}.0/24`;
+
+  const hextets = expandIpv6(trimmed);
+  if (hextets) return `${hextets[0]}:${hextets[1]}:${hextets[2]}::/48`;
+
+  return `raw:${trimmed}`;
 }
 
 export function normalizeTarget(raw: string | null): string | null {
@@ -60,8 +118,8 @@ export function validateCommentBody(raw: unknown): string | null {
   return cleaned;
 }
 
-async function hashIp(ip: string): Promise<string> {
-  const data = new TextEncoder().encode(ip);
+async function hashKey(key: string): Promise<string> {
+  const data = new TextEncoder().encode(key);
   const digest = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -93,6 +151,34 @@ async function isValidCommentTarget(target: string, assets: AssetsLike): Promise
   return Array.isArray(targets) && targets.includes(target);
 }
 
+async function readBodyWithLimit(request: Request, limit: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -102,6 +188,28 @@ function jsonResponse(payload: unknown, status = 200): Response {
     },
   });
 }
+
+const INSERT_COMMENT_SQL = `INSERT INTO comments (target, author_ip_hash, masked_ip, body)
+SELECT ?, ?, ?, ?
+WHERE NOT EXISTS (
+  SELECT 1 FROM (
+    SELECT author_ip_hash AS h, body AS b FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
+  ) WHERE h = ? AND b = ?
+)
+AND (
+  SELECT COUNT(*) FROM (
+    SELECT author_ip_hash AS h2 FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
+  ) WHERE h2 = ?
+) < 3
+RETURNING id, masked_ip AS maskedIp, body, created_at AS createdAt`;
+
+const DIAGNOSE_SQL = `SELECT
+  (SELECT COUNT(*) FROM (
+    SELECT author_ip_hash AS h, body AS b FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
+  ) WHERE h = ? AND b = ?) AS dupes,
+  (SELECT COUNT(*) FROM (
+    SELECT author_ip_hash AS h2 FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
+  ) WHERE h2 = ?) AS recent`;
 
 export async function handleCommentsRequest(
   request: Request,
@@ -138,17 +246,23 @@ export async function handleCommentsRequest(
       return jsonResponse({ error: "Comments are not enabled." }, 503);
     }
 
+    const contentType = (request.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.startsWith("application/json")) {
+      return jsonResponse({ error: "Expected application/json." }, 415);
+    }
+
     const contentLength = Number(request.headers.get("content-length") || "0");
     if (contentLength > MAX_JSON_BYTES) {
       return jsonResponse({ error: "Request too large." }, 413);
     }
 
+    const rawText = await readBodyWithLimit(request, MAX_JSON_BYTES);
+    if (rawText === null) {
+      return jsonResponse({ error: "Request too large." }, 413);
+    }
+
     let payload: Record<string, unknown>;
     try {
-      const rawText = await request.text();
-      if (rawText.length > MAX_JSON_BYTES) {
-        return jsonResponse({ error: "Request too large." }, 413);
-      }
       const parsed: unknown = JSON.parse(rawText);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return jsonResponse({ error: "Invalid JSON body." }, 400);
@@ -184,74 +298,103 @@ export async function handleCommentsRequest(
       }
     }
 
-    const ipHash = await hashIp(clientIp);
+    const ipHash = await hashKey(ipKey(clientIp));
     const maskedIp = maskIp(clientIp);
 
-    const recent = await db
-      .prepare("SELECT author_ip_hash AS ipHash, body FROM comments WHERE target = ? ORDER BY id DESC LIMIT ?")
-      .bind(target, MAX_CONSECUTIVE_PER_IP)
-      .all<{ ipHash: string; body: string }>();
-
-    let consecutive = 0;
-    for (const row of recent.results) {
-      if (row.ipHash === ipHash && row.body === body) {
-        return jsonResponse({ error: "Duplicate comment ignored." }, 409);
-      }
-      if (row.ipHash === ipHash) consecutive++;
-      else break;
-    }
-
-    if (consecutive >= MAX_CONSECUTIVE_PER_IP) {
-      return jsonResponse({ error: "Please wait before posting more comments here." }, 429);
-    }
-
     const inserted = await db
-      .prepare(
-        "INSERT INTO comments (target, author_ip_hash, masked_ip, body) VALUES (?, ?, ?, ?) RETURNING id, masked_ip AS maskedIp, body, created_at AS createdAt",
-      )
-      .bind(target, ipHash, maskedIp, body)
+      .prepare(INSERT_COMMENT_SQL)
+      .bind(target, ipHash, maskedIp, body, target, ipHash, body, target, ipHash)
       .first<CommentRecord>();
 
-    if (!inserted) {
-      return jsonResponse({ error: "Failed to save comment." }, 500);
+    if (inserted) {
+      return jsonResponse({ comment: inserted }, 201);
     }
 
-    return jsonResponse({ comment: inserted }, 201);
+    const diagnosis = await db
+      .prepare(DIAGNOSE_SQL)
+      .bind(target, ipHash, body, target, ipHash)
+      .first<{ dupes: number; recent: number }>();
+
+    if (diagnosis && diagnosis.dupes > 0) {
+      return jsonResponse({ error: "Duplicate comment ignored." }, 409);
+    }
+    return jsonResponse({ error: "Please wait before posting more comments here." }, 429);
   }
 
   return jsonResponse({ error: "Method not allowed." }, 405);
 }
 
-function passthroughWithAcceptRanges(assetRes: Response): Response {
-  const headers = new Headers(assetRes.headers);
+const ACTIVE_CONTENT_TYPES = ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"];
+
+function safeAssetHeaders(assetHeaders: Headers): Headers {
+  const headers = new Headers(assetHeaders);
   headers.set("accept-ranges", "bytes");
-  return new Response(assetRes.body, {
-    status: assetRes.status,
-    statusText: assetRes.statusText,
-    headers,
-  });
+  const contentType = (assetHeaders.get("content-type") || "").toLowerCase();
+  if (ACTIVE_CONTENT_TYPES.some((t) => contentType.startsWith(t))) {
+    headers.set("content-type", "text/plain; charset=utf-8");
+  }
+  return headers;
+}
+
+const sizesCache = new WeakMap<AssetsLike, Promise<Record<string, number>>>();
+
+function assetSizes(assets: AssetsLike): Promise<Record<string, number>> {
+  let cached = sizesCache.get(assets);
+  if (!cached) {
+    cached = assets
+      .fetch(new Request("https://assets.local/_assets/sizes.json"))
+      .then((res) => (res.ok ? (res.json() as Promise<Record<string, number>>) : {}))
+      .catch(() => ({}));
+    sizesCache.set(assets, cached);
+  }
+  return cached;
 }
 
 export async function serveRawAsset(request: Request, assets: AssetsLike): Promise<Response> {
+  const pathname = new URL(request.url).pathname;
   const assetRes = await assets.fetch(request);
   if (assetRes.status !== 200 || request.method !== "GET") {
-    return passthroughWithAcceptRanges(assetRes);
+    return new Response(assetRes.body, {
+      status: assetRes.status,
+      statusText: assetRes.statusText,
+      headers: safeAssetHeaders(assetRes.headers),
+    });
   }
 
   const rangeHeader = request.headers.get("range");
-  if (!rangeHeader) {
-    return passthroughWithAcceptRanges(assetRes);
+  if (!rangeHeader || assetRes.body === null) {
+    return new Response(assetRes.body, {
+      status: 200,
+      headers: safeAssetHeaders(assetRes.headers),
+    });
   }
 
-  const buf = await assetRes.arrayBuffer();
-  const size = buf.byteLength;
-  if (size === 0) {
-    return passthroughWithAcceptRanges(new Response(buf, { status: 200, headers: assetRes.headers }));
+  // Asset-server responses inside the Worker are streamed without content-length,
+  // so fall back to the build-time manifest of exact file sizes.
+  let size = Number(assetRes.headers.get("content-length") ?? "");
+  if (!Number.isFinite(size) || size <= 0) {
+    let rel = "";
+    try {
+      rel = decodeURIComponent(pathname.slice("/_raw/".length));
+    } catch {
+      rel = "";
+    }
+    size = (await assetSizes(assets))[rel] ?? NaN;
+  }
+
+  if (!Number.isFinite(size) || size <= 0) {
+    return new Response(assetRes.body, {
+      status: 200,
+      headers: safeAssetHeaders(assetRes.headers),
+    });
   }
 
   const parsed = parseRangeHeader(rangeHeader, size);
   if (parsed.kind === "invalid") {
-    return passthroughWithAcceptRanges(new Response(buf, { status: 200, headers: assetRes.headers }));
+    return new Response(assetRes.body, {
+      status: 200,
+      headers: safeAssetHeaders(assetRes.headers),
+    });
   }
   if (parsed.kind === "unsatisfiable") {
     return new Response("Range Not Satisfiable", {
@@ -263,11 +406,11 @@ export async function serveRawAsset(request: Request, assets: AssetsLike): Promi
     });
   }
 
-  const headers = new Headers(assetRes.headers);
+  const headers = safeAssetHeaders(assetRes.headers);
   headers.set("content-range", `bytes ${parsed.start}-${parsed.end}/${size}`);
   headers.set("content-length", String(parsed.end - parsed.start + 1));
-  headers.set("accept-ranges", "bytes");
-  return new Response(buf.slice(parsed.start, parsed.end + 1), { status: 206, headers });
+  const body = sliceByteStream(assetRes.body as ReadableStream<Uint8Array>, parsed.start, parsed.end);
+  return new Response(body, { status: 206, headers });
 }
 
 export default {

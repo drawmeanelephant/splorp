@@ -66,7 +66,10 @@ const server = createServer(async (req, res) => {
       filePath = path.join(filePath, "index.html");
     }
     const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || "application/octet-stream";
+    let contentType = MIME_TYPES[ext] || "application/octet-stream";
+    if (decodedPath.startsWith("/_raw/") && [".html", ".htm", ".svg", ".xml", ".xhtml", ".xht"].includes(ext)) {
+      contentType = "text/plain; charset=utf-8";
+    }
     const data = await readFile(filePath);
 
     const rangeHeader = req.headers.range;

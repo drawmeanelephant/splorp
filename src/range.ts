@@ -47,3 +47,32 @@ export function parseRangeHeader(header: string, size: number): RangeParse {
 
   return { kind: "range", start, end };
 }
+
+export function sliceByteStream(
+  body: ReadableStream<Uint8Array>,
+  start: number,
+  end: number,
+): ReadableStream<Uint8Array> {
+  let pos = 0;
+  const limit = end + 1;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        if (pos >= limit) {
+          controller.terminate();
+          return;
+        }
+        const chunkEnd = pos + chunk.byteLength;
+        if (chunkEnd <= start) {
+          pos = chunkEnd;
+          return;
+        }
+        const sliceStart = Math.max(start - pos, 0);
+        const sliceEnd = Math.min(limit - pos, chunk.byteLength);
+        pos = chunkEnd;
+        controller.enqueue(chunk.subarray(sliceStart, sliceEnd));
+        if (pos >= limit) controller.terminate();
+      },
+    }),
+  );
+}
