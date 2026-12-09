@@ -1,0 +1,2 @@
+Demo Gallery
+This subdirectory demonstrates .dir.png thumbnails, image captions, and .nodircomments.

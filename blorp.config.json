@@ -1,0 +1,27 @@
+{
+  "siteName": "MySite",
+  "defaultRootTitle": "Welcome",
+  "contentDir": "content",
+  "outDir": "dist",
+  "copyright": "copyright (C) 2026 me",
+  "theme": {
+    "bg": "#08000f",
+    "surface": "#1c0829",
+    "surfaceHover": "#2b0d3d",
+    "border": "#3f1459",
+    "text": "#efefef",
+    "muted": "#b49ac6",
+    "accent": "#00df20",
+    "accentHover": "#3dff58"
+  },
+  "thumbnails": {
+    "enabled": true,
+    "height": 180,
+    "maxWidth": 320,
+    "quality": 78
+  },
+  "comments": {
+    "enabled": true,
+    "turnstileSiteKey": ""
+  }
+}

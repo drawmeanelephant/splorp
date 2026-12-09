@@ -1,0 +1,7 @@
+Welcome to BlorpScript 2.0
+Drop folders, photos, audio, video, text, code, or archives into content/ and push to GitHub.
+Dotfile conventions still work:
+  .index.txt       -> directory title (line 1) + intro text
+  .dir.jpg / .png  -> custom directory thumbnail
+  .<image>.txt     -> image title (line 1) + caption
+  .nodircomments   -> disable comments on a directory

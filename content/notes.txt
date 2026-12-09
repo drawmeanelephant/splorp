@@ -1,0 +1,5 @@
+BlorpScript 2.0 notes
+
+This is a plain text file rendered cleanly in the browser with full HTML escaping.
+Original BlorpScript (v1.7.12, 2001) rendered .txt files raw without escaping.
+Now everything is escaped by default and served statically from Cloudflare Workers.

@@ -1,0 +1,98 @@
+# BlorpScript 2.0
+
+A modern, secure rewrite of [Justin Frankel's BlorpScript](https://en.wikipedia.org/wiki/Justin_Frankel) (v1.7.12, 2001) — a zero-database media gallery driven entirely by directory conventions. Drop files and folders into `content/`, push to GitHub, and Cloudflare Workers serves it as a static site with optional live comments on free-tier D1 SQLite.
+
+The original 2001 PHP sources (`index.phtml`, `DOTblorpconfig.php`, `setup.txt`, `change log.txt`) are preserved in this repo for reference. GPL, like the original.
+
+## How it works
+
+Everything is a file convention — there is no admin UI, no database schema for content, no CMS:
+
+| You drop this in `content/` | You get |
+| --- | --- |
+| subdirectories | directory grid (with optional thumbnails) |
+| `.jpg .jpeg .png .gif .webp .avif` | image grid + viewer (keyboard nav, click to zoom) |
+| `.mp3 .wav .ogg .flac .m4a .mp2` | inline audio players |
+| `.mp4 .webm .mov .avi .mpg .mpeg` | inline video players |
+| `.txt .md` | escaped text viewer pages |
+| code files (`.ts .js .py .c .cpp .java` …) | escaped code viewer pages |
+| `.zip .tar.gz .7z` … | download links |
+
+Dotfile conventions (same spirit as the 2001 original, extended slightly):
+
+| File | Effect |
+| --- | --- |
+| `.index.txt` | directory title (line 1) + intro text (rest) |
+| `.dir.jpg` / `.dir.png` / `.dir.webp` / `.dir.gif` | thumbnail for the directory card in its parent |
+| `.<imagename>.txt` | image title (line 1) + caption shown in viewer |
+| `.nodircomments` | empty file; disables comments for that directory listing |
+
+Files and directories starting with `.` are never served. Symlinks escaping `content/` are skipped.
+
+## Local development
+
+Requires Node.js ≥ 22.18 (native TypeScript type stripping; see `.nvmrc`) or Bun.
+
+```sh
+npm install        # or: bun install
+npm run build      # scans content/ -> dist/ (thumbnails cached in .blorp-cache/)
+npm run preview    # build + serve dist/ at http://localhost:8787
+```
+
+`npm run preview` uses a small dependency-free Node server ([src/preview.ts](src/preview.ts)) with Range-request support, so you can verify video seeking locally.
+
+You can also use `npm run dev` (wrangler dev, closer to production semantics including the D1 binding) — note wrangler requires real Node.js and does not work under Bun.
+
+Tests and typecheck:
+
+```sh
+npm test           # node --test (or: bun test src/blorp.test.ts)
+npm run typecheck  # tsc --noEmit
+```
+
+## Deploying to Cloudflare (free tier)
+
+Static asset requests are **free and unlimited**; Worker invocations are free up to 100k/day; D1 is free within generous daily limits. No credit card required for any of it.
+
+### Option A — GitHub integration (push-to-deploy)
+
+1. Push this repo to GitHub with your own media in `content/` and your settings in `blorp.config.json`.
+2. Cloudflare dashboard → **Workers & Pages → Create → Import a repository**.
+3. Build command: `npm run build` — Deploy command: `npx wrangler deploy`.
+4. Every push to your production branch rebuilds and redeploys. PR branches get preview URLs.
+
+### Option B — direct CLI deploy
+
+```sh
+npx wrangler login
+npm run deploy     # builds, then wrangler deploys to <name>.workers.dev
+```
+
+The first deploy auto-provisions the `blorp-comments` D1 database. Apply the schema once:
+
+```sh
+npx wrangler d1 migrations apply blorp-comments --remote
+```
+
+### Comments
+
+Comments work out of the box once D1 is migrated — anonymous, IP-masked (IPv4 /24, IPv6 prefix), duplicate- and flood-limited, with every byte of output escaped client-side. To harden posting against bots, add free [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/):
+
+1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `blorp.config.json` (`comments.turnstileSiteKey`) and rebuild.
+2. Store the secret key: `npx wrangler secret put TURNSTILE_SECRET_KEY`
+
+To disable comments entirely, remove the `d1_databases` block from `wrangler.jsonc` (or set `comments.enabled: false` in `blorp.config.json`) — the comment UI stays hidden automatically.
+
+## Limits worth knowing (free tier)
+
+- **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
+- `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota; everything else (pages, thumbnails, assets) is served statically for free.
+- Video files committed to git get slow fast past a few hundred MB — if you outgrow that, move media to R2 (10 GB free) and symlink or document externally.
+
+## Configuration
+
+All user-facing settings live in [blorp.config.json](blorp.config.json): site name, theme colors, thumbnail dimensions, copyright line, comments toggle. No TypeScript knowledge needed.
+
+## License
+
+GPL — the original BlorpScript was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001), and this rewrite inherits that license.

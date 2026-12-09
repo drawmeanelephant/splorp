@@ -1,0 +1,2 @@
+Neon Grid
+A tiny sample image generated locally to verify sharp thumbnails and the image viewer.

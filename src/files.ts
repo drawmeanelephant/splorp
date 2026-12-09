@@ -1,0 +1,240 @@
+import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import path from "node:path";
+
+export type FileKind = "image" | "audio" | "video" | "text" | "code" | "archive";
+
+export interface DotText {
+  title: string;
+  body: string;
+}
+
+export interface FileEntry {
+  name: string;
+  relPath: string;
+  absPath: string;
+  kind: FileKind;
+  size: number;
+  mtimeMs: number;
+  meta: DotText | null;
+}
+
+export interface DirectoryNode {
+  name: string;
+  relPath: string;
+  absPath: string;
+  indexText: DotText | null;
+  dirThumbAbsPath: string | null;
+  dirThumbName: string | null;
+  noDirComments: boolean;
+  subdirs: DirectoryNode[];
+  images: FileEntry[];
+  audio: FileEntry[];
+  video: FileEntry[];
+  texts: FileEntry[];
+  code: FileEntry[];
+  archives: FileEntry[];
+}
+
+const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]);
+const AUDIO_EXTS = new Set([".mp3", ".wav", ".ogg", ".flac", ".m4a", ".mp2"]);
+const VIDEO_EXTS = new Set([".mp4", ".webm", ".mov", ".avi", ".mpg", ".mpeg"]);
+const TEXT_EXTS = new Set([".txt", ".md"]);
+const CODE_EXTS = new Set([
+  ".java",
+  ".asm",
+  ".inc",
+  ".c",
+  ".cpp",
+  ".h",
+  ".hpp",
+  ".php",
+  ".phps",
+  ".php-source",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".rs",
+  ".go",
+  ".sh",
+  ".css",
+  ".html",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".sql",
+]);
+const ARCHIVE_EXTS = new Set([".zip", ".rar", ".7z", ".arj", ".arc", ".lzh", ".lha", ".tar", ".tgz", ".gz", ".bz2"]);
+const COMPOUND_ARCHIVE_SUFFIXES = [".tar.gz", ".tar.bz", ".tar.bz2", ".tar.xz"];
+const DIR_THUMB_CANDIDATES = [".dir.jpg", ".dir.jpeg", ".dir.png", ".dir.webp", ".dir.gif"];
+
+const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+
+export function classifyFile(filename: string): FileKind | null {
+  const lower = filename.toLowerCase();
+  if (COMPOUND_ARCHIVE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
+    return "archive";
+  }
+  const ext = path.extname(lower);
+  if (IMAGE_EXTS.has(ext)) return "image";
+  if (AUDIO_EXTS.has(ext)) return "audio";
+  if (VIDEO_EXTS.has(ext)) return "video";
+  if (TEXT_EXTS.has(ext)) return "text";
+  if (CODE_EXTS.has(ext)) return "code";
+  if (ARCHIVE_EXTS.has(ext)) return "archive";
+  return null;
+}
+
+export function stripExtension(filename: string): string {
+  const idx = filename.lastIndexOf(".");
+  return idx > 0 ? filename.slice(0, idx) : filename;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export function encodePathSegments(relPath: string): string {
+  if (!relPath) return "";
+  return relPath
+    .split("/")
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+export async function readDotText(filePath: string): Promise<DotText | null> {
+  try {
+    const raw = await readFile(filePath, "utf8");
+    const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const newlineIdx = normalized.indexOf("\n");
+    if (newlineIdx === -1) {
+      return { title: normalized.trim(), body: "" };
+    }
+    return {
+      title: normalized.slice(0, newlineIdx).trim(),
+      body: normalized.slice(newlineIdx + 1).replace(/\n+$/, ""),
+    };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isInsideRoot(targetPath: string, realRoot: string): Promise<boolean> {
+  try {
+    const resolved = await realpath(targetPath);
+    return resolved === realRoot || resolved.startsWith(realRoot + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+export async function scanTree(contentRoot: string): Promise<DirectoryNode> {
+  const realRoot = await realpath(contentRoot);
+  return scanDirectory(realRoot, "", realRoot);
+}
+
+async function scanDirectory(absDir: string, relPath: string, realRoot: string): Promise<DirectoryNode> {
+  const indexText = await readDotText(path.join(absDir, ".index.txt"));
+  const noDirComments = await fileExists(path.join(absDir, ".nodircomments"));
+
+  let dirThumbAbsPath: string | null = null;
+  let dirThumbName: string | null = null;
+  for (const candidate of DIR_THUMB_CANDIDATES) {
+    const candidatePath = path.join(absDir, candidate);
+    if ((await fileExists(candidatePath)) && (await isInsideRoot(candidatePath, realRoot))) {
+      dirThumbAbsPath = candidatePath;
+      dirThumbName = candidate;
+      break;
+    }
+  }
+
+  const node: DirectoryNode = {
+    name: relPath ? path.posix.basename(relPath) : "",
+    relPath,
+    absPath: absDir,
+    indexText,
+    dirThumbAbsPath,
+    dirThumbName,
+    noDirComments,
+    subdirs: [],
+    images: [],
+    audio: [],
+    video: [],
+    texts: [],
+    code: [],
+    archives: [],
+  };
+
+  const entries = await readdir(absDir, { withFileTypes: true });
+  entries.sort((a, b) => naturalCompare(a.name, b.name));
+
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const entryAbs = path.join(absDir, entry.name);
+    if (!(await isInsideRoot(entryAbs, realRoot))) continue;
+
+    const entryStat = await stat(entryAbs);
+    const entryRel = relPath ? `${relPath}/${entry.name}` : entry.name;
+
+    if (entryStat.isDirectory()) {
+      node.subdirs.push(await scanDirectory(entryAbs, entryRel, realRoot));
+      continue;
+    }
+
+    if (!entryStat.isFile()) continue;
+    const kind = classifyFile(entry.name);
+    if (!kind) continue;
+
+    const meta = kind === "image" ? await readDotText(path.join(absDir, `.${entry.name}.txt`)) : null;
+    const fileEntry: FileEntry = {
+      name: entry.name,
+      relPath: entryRel,
+      absPath: entryAbs,
+      kind,
+      size: entryStat.size,
+      mtimeMs: entryStat.mtimeMs,
+      meta,
+    };
+
+    switch (kind) {
+      case "image":
+        node.images.push(fileEntry);
+        break;
+      case "audio":
+        node.audio.push(fileEntry);
+        break;
+      case "video":
+        node.video.push(fileEntry);
+        break;
+      case "text":
+        node.texts.push(fileEntry);
+        break;
+      case "code":
+        node.code.push(fileEntry);
+        break;
+      case "archive":
+        node.archives.push(fileEntry);
+        break;
+    }
+  }
+
+  return node;
+}

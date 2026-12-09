@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.blorp-cache/
+.wrangler/
+.env
+.dev.vars
+worker-configuration.d.ts
+.DS_Store

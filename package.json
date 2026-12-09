@@ -1,0 +1,24 @@
+{
+  "name": "blorpscript",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node src/build.ts",
+    "preview": "node src/build.ts && node src/preview.ts",
+    "dev": "node src/build.ts && wrangler dev",
+    "deploy": "node src/build.ts && wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "cf-typegen": "wrangler types --include-runtime=false",
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "wrangler": "4.170.0"
+  }
+}
