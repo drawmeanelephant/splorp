@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.ts";
@@ -59,6 +59,11 @@ async function countFiles(dir: string): Promise<number> {
   let count = 0;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) count += await countFiles(path.join(dir, entry.name));
+    else if (entry.isFile() && (await stat(path.join(dir, entry.name))).size > MAX_ASSET_BYTES) {
+      throw new Error(
+        `Generated file "${path.join(dir, entry.name)}" exceeds the 25 MiB Cloudflare asset limit. HTML escaping inflates text/code viewer pages ~2-5x; split or shrink the source file.`,
+      );
+    }
     else count++;
   }
   return count;

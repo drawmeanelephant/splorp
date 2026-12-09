@@ -48,6 +48,7 @@ Tests and typecheck:
 ```sh
 npm test           # node --test (or: bun test src/blorp.test.ts)
 npm run typecheck  # tsc --noEmit
+npm run cf-typegen # regenerate worker-configuration.d.ts after editing wrangler.jsonc
 ```
 
 ## Deploying to Cloudflare (free tier)
@@ -68,7 +69,9 @@ npx wrangler login
 npm run deploy     # builds, then wrangler deploys to <name>.workers.dev
 ```
 
-The first deploy auto-provisions the `blorp-comments` D1 database. Apply the schema once:
+### One-time D1 schema setup (both options)
+
+The first deploy auto-provisions the `blorp-comments` D1 database, but the schema is **not** applied automatically — until it is, `/api/comments` returns 500. Run once after the first deploy (requires `npx wrangler login` locally, even for Option A):
 
 ```sh
 npx wrangler d1 migrations apply blorp-comments --remote
@@ -86,7 +89,7 @@ To disable comments entirely, remove the `d1_databases` block from `wrangler.jso
 ## Limits worth knowing (free tier)
 
 - **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
-- `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota; everything else (pages, thumbnails, assets) is served statically for free.
+- `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota, as do the `GET /api/comments` calls each commentable page makes on load. Pages, thumbnails and other assets are served statically for free. 100k invocations/day is generous for a personal gallery, but on a high-traffic site you can disable comments (`comments.enabled: false` in `blorp.config.json`) to drop the per-pageview API calls.
 - Video files committed to git get slow fast past a few hundred MB — if you outgrow that, move media to R2 (10 GB free) and symlink or document externally.
 
 ## Configuration
