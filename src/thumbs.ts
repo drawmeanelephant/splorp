@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import type { ThumbnailConfig } from "./config.ts";
@@ -16,9 +16,12 @@ export async function generateThumbnail(
   cacheDir: string,
   opts: ThumbnailConfig,
 ): Promise<GeneratedThumb | null> {
-  const srcStat = await stat(srcPath);
+  const contentHash = createHash("sha256")
+    .update(await readFile(srcPath))
+    .digest("hex")
+    .slice(0, 24);
   const cacheKey = createHash("sha256")
-    .update(`${srcPath}|${srcStat.size}|${srcStat.mtimeMs}|${opts.maxWidth}x${opts.height}@${opts.quality}`)
+    .update(`${contentHash}|${opts.maxWidth}x${opts.height}@${opts.quality}`)
     .digest("hex")
     .slice(0, 32);
 

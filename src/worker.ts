@@ -23,7 +23,7 @@ export interface AssetsLike {
 export type WorkerEnv = Env;
 
 const MAX_BODY_CHARS = 400;
-const MAX_TARGET_CHARS = 256;
+const MAX_TARGET_CHARS = 1024;
 const MAX_JSON_BYTES = 4096;
 const MAX_CONSECUTIVE_PER_IP = 3;
 const TARGETS_MANIFEST_PATH = "/_assets/targets.json";
@@ -101,11 +101,11 @@ export function ipKey(ip: string): string {
 }
 
 export function normalizeTarget(raw: string | null): string | null {
-  if (!raw) return null;
-  const target = raw.trim().replace(/^\/+/, "");
-  if (!target || target.length > MAX_TARGET_CHARS) return null;
-  if (target.includes("..") || target.includes("\\") || /[\r\n\0]/.test(target)) return null;
-  return target;
+  // Targets are pure database keys — they never touch the filesystem — so the
+  // only requirements are non-empty and bounded length. Exact manifest
+  // membership (checked on POST) is what distinguishes real targets.
+  if (!raw || raw.length > MAX_TARGET_CHARS) return null;
+  return raw;
 }
 
 export function validateCommentBody(raw: unknown): string | null {
@@ -226,6 +226,9 @@ export async function handleCommentsRequest(
     if (!db) {
       return jsonResponse({ enabled: false, comments: [] });
     }
+    if (env.ASSETS && !(await commentsEnabled(env.ASSETS))) {
+      return jsonResponse({ enabled: false, comments: [] });
+    }
     const target = normalizeTarget(url.searchParams.get("target"));
     if (!target) {
       return jsonResponse({ error: "Invalid target." }, 400);
@@ -233,17 +236,21 @@ export async function handleCommentsRequest(
 
     const { results } = await db
       .prepare(
-        "SELECT id, masked_ip AS maskedIp, body, created_at AS createdAt FROM comments WHERE target = ? ORDER BY id ASC LIMIT 200",
+        "SELECT id, masked_ip AS maskedIp, body, created_at AS createdAt FROM comments WHERE target = ? ORDER BY id DESC LIMIT 200",
       )
       .bind(target)
       .all<CommentRecord>();
 
+    results.reverse();
     return jsonResponse({ enabled: true, comments: results });
   }
 
   if (request.method === "POST") {
     if (!db) {
       return jsonResponse({ error: "Comments are not enabled." }, 503);
+    }
+    if (env.ASSETS && !(await commentsEnabled(env.ASSETS))) {
+      return jsonResponse({ error: "Comments are disabled for this site." }, 403);
     }
 
     const contentType = (request.headers.get("content-type") || "").toLowerCase();
@@ -334,6 +341,24 @@ function safeAssetHeaders(assetHeaders: Headers): Headers {
     headers.set("content-type", "text/plain; charset=utf-8");
   }
   return headers;
+}
+
+const commentsEnabledCache = new WeakMap<AssetsLike, Promise<boolean>>();
+
+function commentsEnabled(assets: AssetsLike): Promise<boolean> {
+  let cached = commentsEnabledCache.get(assets);
+  if (!cached) {
+    cached = assets
+      .fetch(new Request("https://assets.local/_assets/comments.json"))
+      .then(async (res) => {
+        if (!res.ok) return true;
+        const data = (await res.json()) as { enabled?: boolean };
+        return data.enabled !== false;
+      })
+      .catch(() => true);
+    commentsEnabledCache.set(assets, cached);
+  }
+  return cached;
 }
 
 const sizesCache = new WeakMap<AssetsLike, Promise<Record<string, number>>>();

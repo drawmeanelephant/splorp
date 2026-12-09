@@ -10,7 +10,7 @@ export type RangeParse =
 
 export function parseRangeHeader(header: string, size: number): RangeParse {
   const trimmed = header.trim();
-  if (!trimmed.startsWith("bytes=")) return { kind: "invalid" };
+  if (trimmed.slice(0, 6).toLowerCase() !== "bytes=") return { kind: "invalid" };
 
   const spec = trimmed.slice("bytes=".length);
   if (spec.includes(",")) return { kind: "invalid" };

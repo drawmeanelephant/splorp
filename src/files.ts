@@ -225,7 +225,11 @@ async function scanDirectory(
     const kind = classifyFile(entry.name);
     if (!kind) continue;
 
-    const meta = kind === "image" ? await readDotText(path.join(absDir, `.${entry.name}.txt`), realRoot) : null;
+    const metaName = `.${entry.name}.txt`;
+    const meta =
+      kind === "image" && Buffer.byteLength(metaName) <= 255
+        ? await readDotText(path.join(absDir, metaName), realRoot)
+        : null;
     const fileEntry: FileEntry = {
       name: entry.name,
       relPath: entryRel,

@@ -1,0 +1,24 @@
+SUMMARY {"directories":6,"images":19,"thumbnailsGenerated":19,"thumbnailsCached":0,"filesCopied":23,"durationMs":25}
+HREF COUNT 28
+missing 0
+targets [" back\\slash.txt"," leading.txt",".index","100%.png","A.png","a&b.png","at@dollar$caret^.png","back\\slash.png","bracket[1].png","dotfiles only/.index","dots..inside.png","empty dir/.index","hash#tag.png","leading space.png","less<greater>.png","line\nbreak.png","line\nbreak.txt","nested/.index","nested/deep/.index","nested/deep/deeper/.index","notes .. draft.txt","plain.png","plus+comma,semi;eq=.png","question?mark.png","quote\"double.png","quote'single.png","trailing space .png","unicode-café-東京-😀.png","with space.png"]
+CARD "100%" view /_view/100%25.png.html thumb /_thumbs/100%25.png.webp dims 12 22
+CARD "A" view /_view/A.png.html thumb /_thumbs/A.png.webp dims 28 38
+CARD "a&amp;b" view /_view/a%26b.png.html thumb /_thumbs/a%26b.png.webp dims 13 23
+CARD "at@dollar$caret^" view /_view/at%40dollar%24caret%5E.png.html thumb /_thumbs/at%40dollar%24caret%5E.png.webp dims 20 30
+CARD "back\\slash" view /_view/back%5Cslash.png.html thumb /_thumbs/back%5Cslash.png.webp dims 26 36
+CARD "bracket[1]" view /_view/bracket%5B1%5D.png.html thumb /_thumbs/bracket%5B1%5D.png.webp dims 21 31
+CARD "dots..inside" view /_view/dots..inside.png.html thumb /_thumbs/dots..inside.png.webp dims 25 35
+CARD "hash#tag" view /_view/hash%23tag.png.html thumb /_thumbs/hash%23tag.png.webp dims 16 26
+CARD "leading space" view /_view/leading%20space.png.html thumb /_thumbs/leading%20space.png.webp dims 23 33
+CARD "less&lt;greater&gt;" view /_view/less%3Cgreater%3E.png.html thumb /_thumbs/less%3Cgreater%3E.png.webp dims 19 29
+CARD "line\nbreak" view /_view/line%0Abreak.png.html thumb /_thumbs/line%0Abreak.png.webp dims 27 37
+CARD "plain" view /_view/plain.png.html thumb /_thumbs/plain.png.webp dims 10 20
+CARD "plus+comma,semi;eq=" view /_view/plus%2Bcomma%2Csemi%3Beq%3D.png.html thumb /_thumbs/plus%2Bcomma%2Csemi%3Beq%3D.png.webp dims 18 28
+CARD "question?mark" view /_view/question%3Fmark.png.html thumb /_thumbs/question%3Fmark.png.webp dims 17 27
+CARD "quote&#39;single" view /_view/quote'single.png.html thumb /_thumbs/quote'single.png.webp dims 15 25
+CARD "quote&quot;double" view /_view/quote%22double.png.html thumb /_thumbs/quote%22double.png.webp dims 14 24
+CARD "trailing space " view /_view/trailing%20space%20.png.html thumb /_thumbs/trailing%20space%20.png.webp dims 24 34
+CARD "unicode-café-東京-😀" view /_view/unicode-caf%C3%A9-%E6%9D%B1%E4%BA%AC-%F0%9F%98%80.png.html thumb /_thumbs/unicode-caf%C3%A9-%E6%9D%B1%E4%BA%AC-%F0%9F%98%80.png.webp dims 22 32
+CARD "with space" view /_view/with%20space.png.html thumb /_thumbs/with%20space.png.webp dims 11 21
+TMP /var/folders/p_/h710w89x7b16x249r_061lkw0000gn/T/blorp-messy-ET6F84

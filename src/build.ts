@@ -79,6 +79,18 @@ export async function buildSite(
   const outDir = path.resolve(rootDir, config.outDir);
   const cacheDir = path.resolve(rootDir, ".blorp-cache");
 
+  // Refuse output paths that would destroy the source tree or the project
+  // itself — rm(outDir) below is recursive and unforgiving.
+  const sep = path.sep;
+  const isSameOrAncestor = (a: string, b: string) => a === b || b.startsWith(a + sep);
+  const destroysContent = isSameOrAncestor(outDir, contentRoot) || isSameOrAncestor(contentRoot, outDir);
+  const destroysProject = isSameOrAncestor(outDir, rootDir);
+  if (destroysContent || destroysProject) {
+    throw new Error(
+      `Refusing to build: outDir "${config.outDir}" overlaps the content directory or project root, and the build wipes it before writing. Choose a dedicated output directory like "dist".`,
+    );
+  }
+
   await mkdir(contentRoot, { recursive: true });
   await rm(outDir, { recursive: true, force: true });
   await mkdir(path.join(outDir, "_assets"), { recursive: true });
@@ -89,6 +101,43 @@ export async function buildSite(
   await writeFile(path.join(outDir, "_headers"), HEADERS_FILE, "utf8");
 
   const tree = await scanTree(contentRoot);
+
+  // Content whose output paths would collide with generated files must fail
+  // fast with a clear error instead of crashing mid-build with EISDIR/EEXIST.
+  const RESERVED_TOP_LEVEL = new Set(["_raw", "_view", "_thumbs", "_assets", "_headers", "_redirects", "404.html", "index.html"]);
+  const topLevelNames = [
+    ...tree.subdirs.filter((d) => !d.relPath.includes("/")).map((d) => d.relPath),
+    ...tree.images.filter((f) => !f.relPath.includes("/")).map((f) => f.name),
+    ...[...tree.audio, ...tree.video, ...tree.texts, ...tree.code, ...tree.archives]
+      .filter((f) => !f.relPath.includes("/"))
+      .map((f) => f.name),
+  ];
+  // Derived outputs append suffixes (".html" viewer pages, ".webp" thumbnails),
+  // so source names must leave 5 bytes of headroom under the 255-byte limit.
+  const checkNameLengths = (d: typeof tree): string | null => {
+    for (const f of [...d.images, ...d.audio, ...d.video, ...d.texts, ...d.code, ...d.archives]) {
+      if (Buffer.byteLength(f.name) > 250) return f.relPath;
+    }
+    for (const sub of d.subdirs) {
+      const hit = checkNameLengths(sub);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const tooLong = checkNameLengths(tree);
+  if (tooLong) {
+    throw new Error(
+      `Content item "${tooLong}" has a filename over 250 bytes. Viewer pages and thumbnails append suffixes that would exceed the 255-byte filesystem limit; shorten the name.`,
+    );
+  }
+
+  const collision = topLevelNames.find((n) => RESERVED_TOP_LEVEL.has(n));
+  if (collision) {
+    throw new Error(
+      `Content item "${collision}" collides with a reserved output name (${[...RESERVED_TOP_LEVEL].join(", ")}). Rename it or nest it inside a subdirectory.`,
+    );
+  }
+
   const summary: BuildSummary = {
     directories: 0,
     images: 0,
@@ -136,7 +185,10 @@ export async function buildSite(
       await copyEntry(img, outDir, assetSizes);
       summary.filesCopied++;
 
-      if (config.thumbnails.enabled) {
+      // The ".webp" suffix can push an already-max-length filename past the
+      // 255-byte component limit; those images publish without a thumbnail.
+      const thumbNameBytes = Buffer.byteLength(`${img.name}.webp`);
+      if (config.thumbnails.enabled && thumbNameBytes <= 255) {
         const thumbOut = path.join(outDir, "_thumbs", ...img.relPath.split("/")) + ".webp";
         const generated = await generateThumbnail(img.absPath, thumbOut, cacheDir, config.thumbnails);
         if (generated) {
@@ -191,6 +243,11 @@ export async function buildSite(
   commentTargets.sort();
   await writeFile(path.join(outDir, "_assets", "targets.json"), JSON.stringify(commentTargets), "utf8");
   await writeFile(path.join(outDir, "_assets", "sizes.json"), JSON.stringify(assetSizes), "utf8");
+  await writeFile(
+    path.join(outDir, "_assets", "comments.json"),
+    JSON.stringify({ enabled: config.comments.enabled }),
+    "utf8",
+  );
 
   const outputFileCount = await countFiles(outDir);
   if (outputFileCount > MAX_ASSET_FILES) {

@@ -1,0 +1,13 @@
+import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { buildSite } from "../src/build.ts";
+const tmp = await mkdtemp(path.join(os.tmpdir(), "blorp-dotdir-"));
+const projectDir = path.join(tmp, "site");
+const contentDir = path.join(projectDir, "content");
+await mkdir(contentDir, { recursive: true });
+await writeFile(path.join(contentDir, "notes.txt"), "hello");
+await buildSite(projectDir, { quiet: true });
+const targets = JSON.parse(await readFile(path.join(projectDir, "dist", "_assets", "targets.json"), "utf8")) as string[];
+console.log("root target", targets.includes(".index") ? ".index" : "MISSING", targets);
+console.log("tmp", tmp);

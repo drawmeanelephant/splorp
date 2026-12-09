@@ -264,10 +264,12 @@ describe("worker comments API", () => {
           bind(...values: unknown[]) {
             return {
               async all<T>() {
-                if (query.includes("ORDER BY id ASC")) {
+                if (query.includes("ORDER BY id DESC")) {
                   const target = String(values[0]);
                   const results = rows
                     .filter((r) => r.target === target)
+                    .slice(-200)
+                    .reverse()
                     .map((r) => ({ id: r.id, maskedIp: r.masked_ip, body: r.body, createdAt: r.created_at }));
                   return { results: results as T[] };
                 }
@@ -333,8 +335,11 @@ describe("worker comments API", () => {
     assert.equal(ipKey("198.51.100.7"), ipKey("198.51.100.200"));
     assert.notEqual(ipKey("198.51.100.7"), ipKey("198.51.101.7"));
 
-    assert.equal(normalizeTarget("../etc/passwd"), null);
+    assert.equal(normalizeTarget("../etc/passwd"), "../etc/passwd"); // harmless: targets never touch the fs
     assert.equal(normalizeTarget("album/01.png"), "album/01.png");
+    assert.equal(normalizeTarget(" leading space.png"), " leading space.png"); // exact round-trip, no aliasing
+    assert.equal(normalizeTarget("x".repeat(1025)), null);
+    assert.equal(normalizeTarget(""), null);
     assert.equal(validateCommentBody("hello\nworld"), "hello world");
     assert.equal(validateCommentBody("   "), null);
     assert.equal(validateCommentBody("a".repeat(401)), null);
@@ -504,5 +509,66 @@ describe("buildSite symlink hardening", () => {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("comments enabled/disabled enforcement", () => {
+  function assetsWithCommentsFlag(enabled: boolean, targets: string[]): AssetsLike {
+    return {
+      async fetch(req) {
+        const p = new URL(req.url).pathname;
+        if (p === "/_assets/comments.json") {
+          return new Response(JSON.stringify({ enabled }), {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (p === "/_assets/targets.json") {
+          return new Response(JSON.stringify(targets), {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    };
+  }
+
+  it("rejects posts and reports disabled when the build turned comments off", async () => {
+    const rows: unknown[] = [];
+    const db: CommentsDbLike = {
+      prepare() {
+        return {
+          bind() {
+            return {
+              async all<T>() {
+                return { results: [] as T[] };
+              },
+              async first<T>() {
+                rows.push(1);
+                return null;
+              },
+            };
+          },
+        };
+      },
+    };
+    const assets = assetsWithCommentsFlag(false, ["album/01.png"]);
+    const env = { COMMENTS_DB: db, ASSETS: assets };
+
+    const post = await handleCommentsRequest(
+      new Request("https://example.com/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ target: "album/01.png", body: "hi" }),
+      }),
+      env,
+    );
+    assert.equal(post.status, 403);
+    assert.equal(rows.length, 0);
+
+    const get = await handleCommentsRequest(
+      new Request("https://example.com/api/comments?target=album/01.png"),
+      env,
+    );
+    assert.deepEqual(await get.json(), { enabled: false, comments: [] });
   });
 });

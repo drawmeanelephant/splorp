@@ -1,0 +1,17 @@
+import { mkdtemp, mkdir, writeFile, readdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { scanTree } from "../src/files.ts";
+const tmp = await mkdtemp(path.join(os.tmpdir(), "blorp-sort-"));
+const names = ["A.png", "a.png", "café.png", "cafe.png", "x1.png", "x01.png", "file2.png", "file10.png"];
+const d1 = path.join(tmp, "one"); const d2 = path.join(tmp, "two");
+await mkdir(d1); await mkdir(d2);
+for (const n of names) await writeFile(path.join(d1, n), "1");
+for (const n of [...names].reverse()) await writeFile(path.join(d2, n), "1");
+console.log("readdir one", (await readdir(d1)).join(" | "));
+console.log("readdir two", (await readdir(d2)).join(" | "));
+const s1 = await scanTree(d1); const s2 = await scanTree(d2);
+console.log("scan one   ", s1.images.map(i => i.name).join(" | "));
+console.log("scan two   ", s2.images.map(i => i.name).join(" | "));
+console.log("same order?", JSON.stringify(s1.images.map(i => i.name)) === JSON.stringify(s2.images.map(i => i.name)));
+console.log("tmp", tmp);
