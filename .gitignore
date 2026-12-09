@@ -1,6 +1,6 @@
 node_modules/
 dist/
-.blorp-cache/
+.splorp-cache/
 .wrangler/
 .env
 .dev.vars

@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "blorpscript",
+  "name": "splorp",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -17,12 +17,12 @@
   },
   // Wrangler auto-provisions the database on first deploy (no database_id needed).
   // After deploying once, apply the schema:
-  //   npx wrangler d1 migrations apply blorp-comments --remote
+  //   npx wrangler d1 migrations apply splorp-comments --remote
   // To disable live comments entirely, delete this block — the UI hides itself.
   "d1_databases": [
     {
       "binding": "COMMENTS_DB",
-      "database_name": "blorp-comments",
+      "database_name": "splorp-comments",
       "migrations_dir": "./migrations"
     }
   ]

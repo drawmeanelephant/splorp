@@ -77,7 +77,7 @@ export async function buildSite(
   const config = await loadConfig(rootDir, options.configFile);
   const contentRoot = path.resolve(rootDir, config.contentDir);
   const outDir = path.resolve(rootDir, config.outDir);
-  const cacheDir = path.resolve(rootDir, ".blorp-cache");
+  const cacheDir = path.resolve(rootDir, ".splorp-cache");
 
   // Refuse output paths that would destroy the source tree or the project
   // itself — rm(outDir) below is recursive and unforgiving.

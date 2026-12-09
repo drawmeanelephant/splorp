@@ -74,7 +74,7 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-export async function loadConfig(rootDir: string, configFile = "blorp.config.json"): Promise<BlorpConfig> {
+export async function loadConfig(rootDir: string, configFile = "splorp.config.json"): Promise<BlorpConfig> {
   const fullPath = path.resolve(rootDir, configFile);
   let raw: Record<string, unknown> = {};
 

@@ -1,8 +1,8 @@
-# BlorpScript 2.0
+# Splorp
 
 A modern, secure rewrite of [Justin Frankel's BlorpScript](https://en.wikipedia.org/wiki/Justin_Frankel) (v1.7.12, 2001) — a zero-database media gallery driven entirely by directory conventions. Drop files and folders into `content/`, push to GitHub, and Cloudflare Workers serves it as a static site with optional live comments on free-tier D1 SQLite.
 
-The original 2001 PHP sources (`index.phtml`, `DOTblorpconfig.php`, `setup.txt`, `change log.txt`) are preserved in this repo for reference. GPL, like the original.
+The original 2001 PHP sources (`index.phtml`, `DOTblorpconfig.php`, `setup.txt`, `change log.txt`) are preserved in this repo for reference. GPL, like the original. Splorp shares only its dotfile conventions — no original code.
 
 ## How it works
 
@@ -35,7 +35,7 @@ Requires Node.js ≥ 22.18 (native TypeScript type stripping; see `.nvmrc`) or B
 
 ```sh
 npm install        # or: bun install
-npm run build      # scans content/ -> dist/ (thumbnails cached in .blorp-cache/)
+npm run build      # scans content/ -> dist/ (thumbnails cached in .splorp-cache/)
 npm run preview    # build + serve dist/ at http://localhost:8787
 ```
 
@@ -46,7 +46,7 @@ You can also use `npm run dev` (wrangler dev, closer to production semantics inc
 Tests and typecheck:
 
 ```sh
-npm test           # node --test (or: bun test src/blorp.test.ts)
+npm test           # node --test (or: bun test src/splorp.test.ts)
 npm run typecheck  # tsc --noEmit
 npm run cf-typegen # regenerate worker-configuration.d.ts after editing wrangler.jsonc
 ```
@@ -57,7 +57,7 @@ Static asset requests are **free and unlimited**; Worker invocations are free up
 
 ### Option A — GitHub integration (push-to-deploy)
 
-1. Push this repo to GitHub with your own media in `content/` and your settings in `blorp.config.json`.
+1. Push this repo to GitHub with your own media in `content/` and your settings in `splorp.config.json`.
 2. Cloudflare dashboard → **Workers & Pages → Create → Import a repository**.
 3. Build command: `npm run build` — Deploy command: `npx wrangler deploy`.
 4. Every push to your production branch rebuilds and redeploys. PR branches get preview URLs.
@@ -71,31 +71,31 @@ npm run deploy     # builds, then wrangler deploys to <name>.workers.dev
 
 ### One-time D1 schema setup (both options)
 
-The first deploy auto-provisions the `blorp-comments` D1 database, but the schema is **not** applied automatically — until it is, `/api/comments` returns 500. Run once after the first deploy (requires `npx wrangler login` locally, even for Option A):
+The first deploy auto-provisions the `splorp-comments` D1 database, but the schema is **not** applied automatically — until it is, `/api/comments` returns 500. Run once after the first deploy (requires `npx wrangler login` locally, even for Option A):
 
 ```sh
-npx wrangler d1 migrations apply blorp-comments --remote
+npx wrangler d1 migrations apply splorp-comments --remote
 ```
 
 ### Comments
 
 Comments work out of the box once D1 is migrated — anonymous, IP-masked (IPv4 /24, IPv6 prefix), duplicate- and flood-limited, with every byte of output escaped client-side. To harden posting against bots, add free [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/):
 
-1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `blorp.config.json` (`comments.turnstileSiteKey`) and rebuild.
+1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `splorp.config.json` (`comments.turnstileSiteKey`) and rebuild.
 2. Store the secret key: `npx wrangler secret put TURNSTILE_SECRET_KEY`
 
-To disable comments entirely, remove the `d1_databases` block from `wrangler.jsonc` (or set `comments.enabled: false` in `blorp.config.json`) — the comment UI stays hidden automatically.
+To disable comments entirely, remove the `d1_databases` block from `wrangler.jsonc` (or set `comments.enabled: false` in `splorp.config.json`) — the comment UI stays hidden automatically.
 
 ## Limits worth knowing (free tier)
 
 - **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
-- `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota, as do the `GET /api/comments` calls each commentable page makes on load. Pages, thumbnails and other assets are served statically for free. 100k invocations/day is generous for a personal gallery, but on a high-traffic site you can disable comments (`comments.enabled: false` in `blorp.config.json`) to drop the per-pageview API calls.
+- `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota, as do the `GET /api/comments` calls each commentable page makes on load. Pages, thumbnails and other assets are served statically for free. 100k invocations/day is generous for a personal gallery, but on a high-traffic site you can disable comments (`comments.enabled: false` in `splorp.config.json`) to drop the per-pageview API calls.
 - Video files committed to git get slow fast past a few hundred MB — if you outgrow that, move media to R2 (10 GB free) and symlink or document externally.
 
 ## Configuration
 
-All user-facing settings live in [blorp.config.json](blorp.config.json): site name, theme colors, thumbnail dimensions, copyright line, comments toggle. No TypeScript knowledge needed.
+All user-facing settings live in [splorp.config.json](splorp.config.json): site name, theme colors, thumbnail dimensions, copyright line, comments toggle. No TypeScript knowledge needed.
 
 ## License
 
-GPL — the original BlorpScript was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001), and this rewrite inherits that license.
+GPL — the original Splorp was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001), and this rewrite inherits that license.

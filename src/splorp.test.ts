@@ -42,7 +42,7 @@ function fakeAssetsWithManifest(targets: string[] | null): AssetsLike {
 
 describe("buildSite", () => {
   it("builds directories, thumbnails, dotfile metadata, escaping, manifest, and symlink containment", async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "blorp-test-"));
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-test-"));
     const outsideFile = path.join(tmp, "secret.txt");
     const projectDir = path.join(tmp, "site");
     const contentDir = path.join(projectDir, "content");
@@ -120,7 +120,7 @@ describe("buildSite", () => {
   });
 
   it("fails the build with a clear error when a file exceeds the 25 MiB asset limit", async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "blorp-big-"));
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-big-"));
     const projectDir = path.join(tmp, "site");
     const contentDir = path.join(projectDir, "content");
 
@@ -471,7 +471,7 @@ describe("worker comments API", () => {
 
 describe("buildSite symlink hardening", () => {
   it("ignores dotfile symlinks escaping content/ and terminates on directory symlink loops", async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), "blorp-symtest-"));
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-symtest-"));
     const outsideFile = path.join(tmp, "outside-secret.txt");
     const projectDir = path.join(tmp, "site");
     const contentDir = path.join(projectDir, "content");
