@@ -1,8 +1,8 @@
 # Splorp
 
-A modern, secure rewrite of [Justin Frankel's BlorpScript](https://en.wikipedia.org/wiki/Justin_Frankel) (v1.7.12, 2001) — a zero-database media gallery driven entirely by directory conventions. Drop files and folders into `content/`, push to GitHub, and Cloudflare Workers serves it as a static site with optional live comments on free-tier D1 SQLite.
+Splorp builds a static media gallery from a directory of files. It preserves the browsing conventions of Justin Frankel's BlorpScript 1.7.12 (2001). The gallery works without a database or client-side JavaScript. The included Cloudflare Worker handles media seeking and optional anonymous comments on D1.
 
-The original 2001 PHP sources (`index.phtml`, `DOTblorpconfig.php`, `setup.txt`, `change log.txt`) are preserved in this repo for reference. GPL, like the original. Splorp shares only its dotfile conventions — no original code.
+The original PHP sources, configuration, setup guide and change log remain here for reference. Splorp uses natural numeric ordering, responsive images and escaped text. Old PHP query links, manual thumbnail trees and flat-file comments are not imported.
 
 ## How it works
 
@@ -27,75 +27,75 @@ Dotfile conventions (same spirit as the 2001 original, extended slightly):
 | `.<imagename>.txt` | image title (line 1) + caption shown in viewer |
 | `.nodircomments` | empty file; disables comments for that directory listing |
 
-Files and directories starting with `.` are never served. Symlinks escaping `content/` are skipped.
+**Treat `content/` as a public export.** Supported files are copied verbatim, including PHP, SQL, configuration files, archives and photo metadata. Review them before publishing. Raw code downloads have an extra `.txt` suffix and use the original filename when saved from the viewer. The scanner skips symlinks and hidden names except for the conventions above. Players depend on the browser's codec support.
+
+The sample sketchbook uses ordinary WebP images and caption files. Replace them and the two directory notes with your own material. The layout has no special cases for the samples.
+
+## Browsing
+
+Use the section links to jump through a mixed directory. In the image viewer, Left and Right move between images and Escape returns to the directory. Click the picture or focus it and press Enter or Space to toggle zoom.
+
+The site follows the device color scheme. The button in the header remembers a different choice in this browser. In `splorp.config.json`, `theme` sets the dark colors and `lightTheme` sets the light colors. Both use the same keys.
 
 ## Local development
 
-Requires Node.js ≥ 22.18 (native TypeScript type stripping; see `.nvmrc`) or Bun.
+Use Node.js 22.18 or newer with native TypeScript support. Install with Bun for the committed dependency versions. The package scripts run with Node.
 
 ```sh
-npm install        # or: bun install
-npm run build      # scans content/ -> dist/ (thumbnails cached in .splorp-cache/)
-npm run preview    # build + serve dist/ at http://localhost:8787
+bun install --frozen-lockfile
+npm test
+npm run typecheck
+npm run preview
 ```
 
-`npm run preview` uses a small dependency-free Node server ([src/preview.ts](src/preview.ts)) with Range-request support, so you can verify video seeking locally.
-
-You can also use `npm run dev` (wrangler dev, closer to production semantics including the D1 binding) — note wrangler requires real Node.js and does not work under Bun.
-
-Tests and typecheck:
+Preview builds the gallery and serves it on [loopback](http://127.0.0.1:8787). It supports single byte ranges on raw files, buffers files in memory and disables comments. For Cloudflare routing, headers and live local comments, run the following instead.
 
 ```sh
-npm test           # node --test (or: bun test src/splorp.test.ts)
-npm run typecheck  # tsc --noEmit
-npm run cf-typegen # regenerate worker-configuration.d.ts after editing wrangler.jsonc
+npx wrangler d1 migrations apply splorp-comments --local
+npm run dev
 ```
 
-## Deploying to Cloudflare (free tier)
+The test suite includes temporary galleries and a disposable local D1 database. It does not use your development database. Regenerate bindings with `npm run cf-typegen` after editing Wrangler configuration.
 
-Static asset requests are **free and unlimited**; Worker invocations are free up to 100k/day; D1 is free within generous daily limits. No credit card required for any of it.
+## Building and upgrading
 
-### Option A — GitHub integration (push-to-deploy)
+Edit [splorp.config.json](splorp.config.json) to choose the content directory, site name, colors, thumbnail dimensions and comment settings. Run `npm run build` to publish the local output.
 
-1. Push this repo to GitHub with your own media in `content/` and your settings in `splorp.config.json`.
-2. Cloudflare dashboard → **Workers & Pages → Create → Import a repository**.
-3. Build command: `npm run build` — Deploy command: `npx wrangler deploy`.
-4. Every push to your production branch rebuilds and redeploys. PR branches get preview URLs.
+- The input directory must exist. Build output is fixed to `dist/` to match Wrangler. Remove custom `outDir` overrides. Keep originals outside `dist/` and `.splorp-cache/`.
+- **First build after upgrading** — if an older nonempty `dist/` has no Splorp marker, inspect it and move it aside. Future builds replace the entire marked directory. A failed render leaves the last good build in place. The thumbnail cache is disposable.
+- Reserved top-level directory names are `_raw`, `_view`, `_thumbs`, `_assets`, `_headers`, `_redirects`, `404.html` and `api`. Avoid directories named `index.html` at any depth. Leave room for generated suffixes and avoid conflicting names such as `page.js` and `page.js.txt`.
+- Serve the output at the domain root. On a static host without the Worker, disable comments and configure the host to serve text as plain text, revalidate changed files and support media ranges.
 
-### Option B — direct CLI deploy
+## Deploying to Cloudflare
 
-```sh
-npx wrangler login
-npm run deploy     # builds, then wrangler deploys to <name>.workers.dev
-```
+Use `npx wrangler login` followed by `npm run deploy`. For Git integration, use `bun install --frozen-lockfile && npm run build` as the build command and `npx wrangler deploy` as the deploy command.
 
-### One-time D1 schema setup (both options)
-
-The first deploy auto-provisions the `splorp-comments` D1 database, but the schema is **not** applied automatically — until it is, `/api/comments` returns 500. Run once after the first deploy (requires `npx wrangler login` locally, even for Option A):
+The Wrangler configuration requests a D1 binding. After the first deploy and on upgrades with new migrations, apply the schema separately. The first migration creates the comments table. The second adds the index for the posting limit.
 
 ```sh
 npx wrangler d1 migrations apply splorp-comments --remote
 ```
 
-### Comments
+### Comments and moderation
 
-Comments work out of the box once D1 is migrated — anonymous, IP-masked (IPv4 /24, IPv6 prefix), duplicate- and flood-limited, with every byte of output escaped client-side. To harden posting against bots, add free [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/):
+Set `comments.enabled` to `false` and rebuild to turn off reads, writes and browser API calls. To omit D1 altogether, also remove the binding. For public posting, configure both the [Turnstile](https://www.cloudflare.com/products/turnstile/) site key in `comments.turnstileSiteKey` and the secret with `npx wrangler secret put TURNSTILE_SECRET_KEY`. The secret enables server-side verification.
 
-1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `splorp.config.json` (`comments.turnstileSiteKey`) and rebuild.
-2. Store the secret key: `npx wrangler secret put TURNSTILE_SECRET_KEY`
+Each thread allows three posts per minute per IPv4 /24 or IPv6 /48. Identical posts from that network in the same minute-long window are rejected. Shared networks share a budget. This is a basic limit, not comprehensive spam prevention.
 
-To disable comments entirely, remove the `d1_databases` block from `wrangler.jsonc` (or set `comments.enabled: false` in `splorp.config.json`) — the comment UI stays hidden automatically.
+The public API returns the last 200 messages without network labels. D1 retains the text, timestamp, path and a hash of the path and network prefix until you delete the row. Hashes are pseudonymous. Older rows may still contain masked prefixes. Removing a path hides its thread. Reusing the path restores it. In the D1 console, review recent posts and delete individual messages by verified ID.
 
-## Limits worth knowing (free tier)
+```sql
+SELECT id, target, created_at, body FROM comments ORDER BY id DESC LIMIT 50;
+-- Replace 123 with the reviewed ID before running this statement.
+DELETE FROM comments WHERE id = 123;
+```
 
-- **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
-- `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota, as do the `GET /api/comments` calls each commentable page makes on load. Pages, thumbnails and other assets are served statically for free. 100k invocations/day is generous for a personal gallery, but on a high-traffic site you can disable comments (`comments.enabled: false` in `splorp.config.json`) to drop the per-pageview API calls.
-- Video files committed to git get slow fast past a few hundred MB — if you outgrow that, move media to R2 (10 GB free) and symlink or document externally.
+### Free tier
 
-## Configuration
+The build checks for a maximum of 25 MiB per file and 20,000 output files before replacing the gallery. A typical photo uses three files. Shrink large media or host it separately. External symlinks are skipped.
 
-All user-facing settings live in [splorp.config.json](splorp.config.json): site name, theme colors, thumbnail dimensions, copyright line, comments toggle. No TypeScript knowledge needed.
+Static pages and thumbnails are free. Raw requests, including additional seeks, and comment API calls count toward the 100,000 daily Worker requests. D1 also has daily row limits. See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/), [asset limits](https://developers.cloudflare.com/workers/platform/limits/) and [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/).
 
 ## License
 
-GPL — the original Splorp was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001), and this rewrite inherits that license.
+GPL — the original BlorpScript was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001), and this rewrite inherits that license.

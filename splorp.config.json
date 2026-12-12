@@ -1,27 +1,37 @@
 {
-  "siteName": "MySite",
-  "defaultRootTitle": "Welcome",
+  "siteName": "Splorp",
+  "defaultRootTitle": "Index",
   "contentDir": "content",
   "outDir": "dist",
-  "copyright": "copyright (C) 2026 me",
+  "copyright": "© 2026 Splorp",
   "theme": {
-    "bg": "#08000f",
-    "surface": "#1c0829",
-    "surfaceHover": "#2b0d3d",
-    "border": "#3f1459",
-    "text": "#efefef",
-    "muted": "#b49ac6",
-    "accent": "#00df20",
-    "accentHover": "#3dff58"
+    "bg": "#191a1b",
+    "surface": "#232426",
+    "surfaceHover": "#2c2e30",
+    "border": "#414245",
+    "text": "#f4efe5",
+    "muted": "#b6b3ac",
+    "accent": "#ff8968",
+    "accentHover": "#ffac93"
   },
   "thumbnails": {
     "enabled": true,
-    "height": 180,
-    "maxWidth": 320,
-    "quality": 78
+    "height": 360,
+    "maxWidth": 560,
+    "quality": 82
   },
   "comments": {
     "enabled": true,
     "turnstileSiteKey": ""
+  },
+  "lightTheme": {
+    "bg": "#fbfaf6",
+    "surface": "#f1efe9",
+    "surfaceHover": "#eae8df",
+    "border": "#d7d5ce",
+    "text": "#212221",
+    "muted": "#686864",
+    "accent": "#b2351b",
+    "accentHover": "#86240f"
   }
 }

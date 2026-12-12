@@ -1,5 +1,5 @@
 import type { BlorpConfig, ThemeConfig } from "./config.ts";
-import { encodePathSegments, formatBytes, stripExtension, type DirectoryNode, type FileEntry } from "./files.ts";
+import { encodePathSegments, formatBytes, rawPath, stripExtension, type DirectoryNode, type FileEntry } from "./files.ts";
 
 export interface ThumbInfo {
   url: string;
@@ -37,29 +37,20 @@ export function dirThumbHref(relPath: string): string {
 }
 
 function renderBreadcrumbs(siteName: string, relPath: string, linkCurrent: boolean): string {
-  const parts = relPath ? relPath.split("/").filter(Boolean) : [];
-  const items: string[] = [];
-
-  if (parts.length === 0) {
-    items.push(
-      linkCurrent ? `<a href="/">${escapeHtml(siteName)}</a>` : `<span aria-current="page">${escapeHtml(siteName)}</span>`,
-    );
-  } else {
-    items.push(`<a href="/">${escapeHtml(siteName)}</a>`);
-    let acc = "";
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      acc = acc ? `${acc}/${part}` : part;
-      const isLast = i === parts.length - 1;
-      if (isLast && !linkCurrent) {
-        items.push(`<span aria-current="page">${escapeHtml(part)}</span>`);
-      } else {
-        items.push(`<a href="${dirHref(acc)}">${escapeHtml(part)}</a>`);
-      }
-    }
-  }
-
-  return `<nav class="breadcrumbs" aria-label="Breadcrumb">${items.join('<span class="sep">/</span>')}<span class="sep">/</span></nav>`;
+  const parts = relPath.split("/").filter(Boolean);
+  const mark = `<svg aria-hidden="true" width="32" height="28" viewBox="0 0 16 14" fill="currentColor">
+    <path d="M5 0h6v1h2v2h1v2h1v5h1v3h-2v-2h-2v3h-2v-3H6v3H4v-3H2v2H0v-3h1V5h1V3h1V1h2z"/>
+    <path fill="var(--bg)" d="M4 4h2v3H4zm6 0h2v3h-2zM6 8h4v1H6z"/>
+  </svg>`;
+  const home = `<a class="brand" href="/">${mark}${escapeHtml(siteName)}</a>`;
+  const crumbs = parts.map((part, i) => {
+    const name = escapeHtml(part);
+    const url = dirHref(parts.slice(0, i + 1).join("/"));
+    return !linkCurrent && i === parts.length - 1
+      ? `<span aria-current="page">${name}</span>`
+      : `<a href="${url}">${name}</a>`;
+  });
+  return `<nav class="breadcrumbs" aria-label="Breadcrumb">${[home, ...crumbs].join('<span aria-hidden="true">/</span>')}</nav>`;
 }
 
 function renderCommentsSection(config: BlorpConfig, targetKey: string): string {
@@ -68,13 +59,14 @@ function renderCommentsSection(config: BlorpConfig, targetKey: string): string {
     ? ` data-turnstile-sitekey="${escapeHtml(config.comments.turnstileSiteKey)}"`
     : "";
   return `
-<section class="panel comments" data-comments-target="${escapeHtml(targetKey)}"${turnstileAttr} hidden>
+<section class="comments" id="comments" data-comments-target="${escapeHtml(targetKey)}"${turnstileAttr} hidden>
   <h2>Comments</h2>
   <ul class="comment-list"></ul>
   <form class="comment-form">
-    <input type="text" name="body" maxlength="400" placeholder="Add a comment..." autocomplete="off" required>
+    <label for="comment-body">Comment</label>
+    <input id="comment-body" type="text" name="body" maxlength="400" placeholder="Leave a comment…" autocomplete="off" required>
     <div class="turnstile-slot"></div>
-    <button type="submit">Add</button>
+    <button type="submit">Post</button>
   </form>
   <p class="comment-status" role="status" aria-live="polite"></p>
 </section>`;
@@ -84,6 +76,9 @@ function renderLayout(opts: {
   config: BlorpConfig;
   pageTitle: string;
   bodyHtml: string;
+  directory?: string;
+  listing?: boolean;
+  links?: string;
   includeTurnstile?: boolean;
 }): string {
   const turnstileScript =
@@ -97,20 +92,27 @@ function renderLayout(opts: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(opts.pageTitle)}</title>
+  <meta name="color-scheme" content="light dark">
   <link rel="stylesheet" href="/_assets/style.css">
   ${turnstileScript}
 </head>
-<body>
+<body id="top">
   <header class="site-header">
-    <a class="site-brand" href="/">${escapeHtml(opts.config.siteName)}</a>
+    ${renderBreadcrumbs(opts.config.siteName, opts.directory ?? "", !opts.listing)}
+    ${opts.links ?? ""}
+    <button id="appearance" aria-label="Dark mode" aria-pressed="false" title="Toggle dark mode" hidden>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <path class="moon" d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/>
+        <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></g>
+      </svg>
+    </button>
   </header>
-  <main class="container">
+  <main>
     ${opts.bodyHtml}
   </main>
   <footer class="site-footer">
     <span>${escapeHtml(opts.config.copyright)}</span>
-    <span class="footer-sep">·</span>
-    <span>BlorpScript 2.0</span>
+    <a href="#top">Back to top ↑</a>
   </footer>
   <script src="/_assets/app.js" defer></script>
 </body>
@@ -126,110 +128,86 @@ export function renderDirectoryPage(opts: {
 }): string {
   const { config, dir, imageThumbs, dirThumbs } = opts;
   const heading = dir.indexText?.title || (dir.name ? dir.name : config.defaultRootTitle);
-  const pageTitle = `${config.siteName} - ${dir.relPath || config.defaultRootTitle}`;
+  const pageTitle = `${config.siteName} - ${heading}`;
 
   const sections: string[] = [];
+  const links: string[] = [];
+  function section(name: string, count: number, body: string) {
+    const id = name.toLowerCase();
+    links.push(`<a href="#${id}">${name}</a>`);
+    sections.push(`<section id="${id}"><h2>${name} <span>${count}</span></h2>${body}</section>`);
+  }
 
-  sections.push(`
-<section class="panel intro">
-  ${renderBreadcrumbs(config.siteName, dir.relPath, false)}
-  <h1>${escapeHtml(heading)}</h1>
-  ${dir.indexText?.body ? `<pre class="dir-note">${escapeHtml(dir.indexText.body)}</pre>` : ""}
-</section>`);
-
-  if (dir.subdirs.length > 0) {
-    const cards = dir.subdirs
-      .map((sub) => {
-        const thumb = dirThumbs.get(sub.relPath);
-        const imgTag = thumb
-          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="${escapeHtml(sub.name)}" loading="lazy">`
-          : `<div class="folder-icon" aria-hidden="true">/</div>`;
-        return `<a class="card dir-card" href="${dirHref(sub.relPath)}">${imgTag}<span class="card-label">${escapeHtml(sub.name)}/</span></a>`;
-      })
-      .join("\n");
-    sections.push(`<section class="panel"><div class="grid dir-grid">${cards}</div></section>`);
+  function pairLastSections() {
+    const pair = sections.splice(-2);
+    sections.push(`<div class="pair">${pair.join("")}</div>`);
   }
 
   if (dir.images.length > 0) {
     const cards = dir.images
-      .map((img) => {
+      .map((img, i) => {
         const label = img.meta?.title || stripExtension(img.name);
         const thumb = imageThumbs.get(img.relPath);
         const media = thumb
-          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="${escapeHtml(label)}" loading="lazy">`
+          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="" loading="lazy">`
           : config.thumbnails.enabled
-            ? `<img src="${rawHref(img.relPath)}" alt="${escapeHtml(label)}" loading="lazy">`
+            ? `<img src="${rawHref(img.relPath)}" alt="" loading="lazy">`
             : "";
-        return `<a class="card img-card" href="${viewHref(img.relPath)}">${media}<span class="card-label">${escapeHtml(label)}</span></a>`;
+        return `<a class="img-card" href="${viewHref(img.relPath)}">
+          ${media && `<span class="print">${media}</span>`}
+          <span class="caption"><span aria-hidden="true">${String(i + 1).padStart(2, "0")}</span>${escapeHtml(label)}</span>
+        </a>`;
       })
       .join("\n");
-    sections.push(`<section class="panel"><div class="grid img-grid">${cards}</div></section>`);
+    section("Images", dir.images.length, `<div class="gallery">${cards}</div>`);
   }
 
-  if (dir.audio.length > 0) {
-    const rows = dir.audio
-      .map(
-        (file) => `
-<li class="media-item">
-  <div class="media-meta">
-    <span class="tag">AUDIO</span>
-    <a href="${rawHref(file.relPath)}">${escapeHtml(file.name)}</a>
-    <span class="size">${formatBytes(file.size)}</span>
-  </div>
-  <audio controls preload="none" src="${rawHref(file.relPath)}"></audio>
-</li>`,
-      )
-      .join("\n");
-    sections.push(`<section class="panel"><ul class="media-list">${rows}</ul></section>`);
+  if (dir.subdirs.length) {
+    const folders = dir.subdirs.map((sub) => {
+      const thumb = dirThumbs.get(sub.relPath);
+      const cover = thumb
+        ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="" loading="lazy">`
+        : `<svg width="26" height="22" viewBox="0 0 26 22" aria-hidden="true">
+            <path d="M1 2h9l3 3h12v15H1Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+           </svg>`;
+      return `<a class="folder" href="${dirHref(sub.relPath)}">${cover}<span>${escapeHtml(sub.name)}/</span><span aria-hidden="true">→</span></a>`;
+    });
+    section("Folders", folders.length, `<div class="folders">${folders.join("\n")}</div>`);
   }
 
-  if (dir.video.length > 0) {
-    const rows = dir.video
-      .map(
-        (file) => `
-<li class="media-item">
-  <div class="media-meta">
-    <span class="tag">VIDEO</span>
-    <a href="${rawHref(file.relPath)}">${escapeHtml(file.name)}</a>
-    <span class="size">${formatBytes(file.size)}</span>
-  </div>
-  <video controls preload="metadata" playsinline src="${rawHref(file.relPath)}"></video>
-</li>`,
-      )
-      .join("\n");
-    sections.push(`<section class="panel"><ul class="media-list">${rows}</ul></section>`);
+  for (const [type, files] of [["Audio", dir.audio], ["Video", dir.video]] as const) {
+    if (!files.length) continue;
+    const audio = type === "Audio";
+    const rows = files.map((file) => {
+      const href = rawHref(file.relPath);
+      return `<li>
+        <div class="file"><a href="${href}">${escapeHtml(file.name)}</a><span>${formatBytes(file.size)}</span></div>
+        ${audio ? `<audio controls preload="none" aria-label="${escapeHtml(file.name)}" src="${href}"></audio>`
+          : `<video controls preload="metadata" playsinline aria-label="${escapeHtml(file.name)}" src="${href}"></video>`}
+      </li>`;
+    });
+    section(type, rows.length, `<ul class="media">${rows.join("\n")}</ul>`);
   }
 
-  const fileRows: string[] = [];
-  for (const file of dir.texts) {
-    fileRows.push(
-      `<li><span class="tag">TEXT</span> <a href="${viewHref(file.relPath)}">${escapeHtml(stripExtension(file.name))}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
-    );
-  }
-  for (const file of dir.code) {
-    fileRows.push(
-      `<li><span class="tag">CODE</span> <a href="${viewHref(file.relPath)}">${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
-    );
-  }
-  for (const file of dir.archives) {
-    fileRows.push(
-      `<li><span class="tag">ARCH</span> <a href="${rawHref(file.relPath)}" download>${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
-    );
+  if (dir.audio.length && dir.video.length) pairLastSections();
+
+  const files = [...dir.texts, ...dir.code, ...dir.archives];
+  if (files.length) {
+    const rows = files.map((file) => {
+      const download = file.kind === "archive";
+      const href = download ? rawHref(file.relPath) : viewHref(file.relPath);
+      const name = file.kind === "text" ? stripExtension(file.name) : file.name;
+      return `<li class="file"><span class="tag">${file.kind}</span>
+        <a href="${href}"${download ? " download" : ""}>${escapeHtml(name)}${download ? " ↓" : ""}</a>
+        <span>${formatBytes(file.size)}</span></li>`;
+    });
+    section("Files", files.length, `<ul>${rows.join("\n")}</ul>`);
   }
 
-  if (fileRows.length > 0) {
-    sections.push(`<section class="panel"><ul class="file-list">${fileRows.join("\n")}</ul></section>`);
+  if (dir.subdirs.length && files.length && !dir.audio.length && !dir.video.length) {
+    pairLastSections();
   }
-
-  if (
-    dir.subdirs.length === 0 &&
-    dir.images.length === 0 &&
-    dir.audio.length === 0 &&
-    dir.video.length === 0 &&
-    fileRows.length === 0
-  ) {
-    sections.push(`<section class="panel empty-note">This directory is empty.</section>`);
-  }
+  if (!sections.length) sections.push("<p>This directory is empty.</p>");
 
   if (!dir.noDirComments) {
     const commentTarget = dir.relPath ? `${dir.relPath}/.index` : ".index";
@@ -239,7 +217,13 @@ export function renderDirectoryPage(opts: {
   return renderLayout({
     config,
     pageTitle,
-    bodyHtml: sections.join("\n"),
+    directory: dir.relPath,
+    listing: true,
+    links: links.length > 1 ? `<nav class="jump" aria-label="On this page">${links.join("")}</nav>` : "",
+    bodyHtml: `<div class="intro">
+      <h1>${escapeHtml(heading)}</h1>
+      ${dir.indexText?.body ? `<div class="dir-note">${escapeHtml(dir.indexText.body)}</div>` : ""}
+    </div>${sections.join("\n")}`,
     includeTurnstile: !dir.noDirComments,
   });
 }
@@ -258,39 +242,48 @@ export function renderImagePage(opts: {
   const pageTitle = `${config.siteName} - ${title}`;
 
   const prevLink = prev
-    ? `<a class="nav-btn" data-nav="prev" href="${viewHref(prev.relPath)}" title="Previous (Left Arrow)">&laquo; Prev</a>`
-    : `<span class="nav-btn disabled">&laquo; Prev</span>`;
+    ? `<a class="nav-btn" data-nav="prev" href="${viewHref(prev.relPath)}" title="Previous (Left Arrow)">← Prev</a>`
+    : `<span class="nav-btn disabled">← Prev</span>`;
   const nextLink = next
-    ? `<a class="nav-btn" data-nav="next" href="${viewHref(next.relPath)}" title="Next (Right Arrow)">Next &raquo;</a>`
-    : `<span class="nav-btn disabled">Next &raquo;</span>`;
+    ? `<a class="nav-btn" data-nav="next" href="${viewHref(next.relPath)}" title="Next (Right Arrow)">Next →</a>`
+    : `<span class="nav-btn disabled">Next →</span>`;
 
-  const navBar = `
-<div class="viewer-nav">
-  ${prevLink}
-  <span class="viewer-pos"><strong>${escapeHtml(title)}</strong> (${index + 1}/${total})</span>
-  ${nextLink}
-</div>`;
+  const navBar = `<nav class="viewer-nav" aria-label="Image navigation">
+    ${prevLink}
+    <span class="viewer-pos">(${index + 1}/${total})</span>
+    ${nextLink}
+  </nav>`;
 
   const bodyHtml = `
-<section class="panel viewer" data-back-href="${dirHref(dir.relPath)}">
-  ${renderBreadcrumbs(config.siteName, dir.relPath, true)}
-  ${navBar}
-  ${image.meta?.body ? `<p class="image-caption">${escapeHtml(image.meta.body).replace(/\n/g, "<br>")}</p>` : ""}
-  <figure class="viewer-stage">
-    <img class="viewer-img" src="${rawHref(image.relPath)}" alt="${escapeHtml(title)}">
+<article class="viewer" data-back-href="${dirHref(dir.relPath)}">
+  <figure>
+    <div class="viewer-stage">
+      <button class="zoom" type="button" aria-pressed="false" disabled>
+        <img class="viewer-img" src="${rawHref(image.relPath)}" alt="${escapeHtml(title)}">
+        <span>Zoom</span>
+      </button>
+    </div>
+    <figcaption>
+      <div>
+        <h1>${escapeHtml(title)}</h1>
+        ${image.meta?.body ? `<p class="image-caption">${escapeHtml(image.meta.body).replace(/\n/g, "<br>")}</p>` : ""}
+      </div>
+      <a class="raw-link" href="${rawHref(image.relPath)}" target="_blank" rel="noopener">Full resolution ↗ <span>${formatBytes(image.size)}</span></a>
+    </figcaption>
   </figure>
-  ${navBar}
   <div class="viewer-meta">
-    <a href="${rawHref(image.relPath)}" target="_blank" rel="noopener">Full resolution (${formatBytes(image.size)})</a>
-    <span class="hint">Keys: &larr; / &rarr; navigate, Esc back, click image to zoom</span>
+    ${navBar}
+    <a href="${dirHref(dir.relPath)}">↑ Back to ${escapeHtml(dir.name || config.siteName)}</a>
   </div>
-</section>
+</article>
 ${renderCommentsSection(config, image.relPath)}`;
 
   return renderLayout({
     config,
     pageTitle,
     bodyHtml,
+    directory: dir.relPath,
+    links: navBar,
     includeTurnstile: true,
   });
 }
@@ -306,20 +299,21 @@ export function renderTextPage(opts: {
   const pageTitle = `${config.siteName} - ${displayName}`;
 
   const bodyHtml = `
-<section class="panel text-viewer" data-back-href="${dirHref(dir.relPath)}">
-  ${renderBreadcrumbs(config.siteName, dir.relPath, true)}
+<article class="text-viewer" data-back-href="${dirHref(dir.relPath)}">
   <div class="text-header">
     <h1>${escapeHtml(displayName)}</h1>
-    <a class="raw-link" href="${rawHref(file.relPath)}" download>Raw (${formatBytes(file.size)})</a>
+    <a class="raw-link" href="${rawHref(rawPath(file))}" download="${escapeHtml(file.name)}">Download ↓ <span>${formatBytes(file.size)}</span></a>
   </div>
-  <pre class="code-block"><code>${escapeHtml(content)}</code></pre>
-</section>
+  ${file.kind === "code" ? `<pre class="code-block" tabindex="0"><code>${escapeHtml(content)}</code></pre>`
+    : `<div class="prose">${escapeHtml(content)}</div>`}
+</article>
 ${renderCommentsSection(config, file.relPath)}`;
 
   return renderLayout({
     config,
     pageTitle,
     bodyHtml,
+    directory: dir.relPath,
     includeTurnstile: true,
   });
 }
@@ -329,357 +323,257 @@ export function renderNotFoundPage(config: BlorpConfig): string {
     config,
     pageTitle: `${config.siteName} - Not Found`,
     bodyHtml: `
-<section class="panel intro">
+<section class="intro">
   <h1>Not Found</h1>
   <p>That page or file does not exist. <a href="/">Return to ${escapeHtml(config.siteName)}</a>.</p>
 </section>`,
   });
 }
 
-export function renderStylesheet(theme: ThemeConfig): string {
-  return `:root {
+export function renderStylesheet(dark: ThemeConfig, light: ThemeConfig): string {
+  const palette = (theme: ThemeConfig) => `
   --bg: ${theme.bg};
   --surface: ${theme.surface};
-  --surface-hover: ${theme.surfaceHover};
-  --border: ${theme.border};
-  --text: ${theme.text};
+  --hover: ${theme.surfaceHover};
+  --line: ${theme.border};
+  --ink: ${theme.text};
   --muted: ${theme.muted};
   --accent: ${theme.accent};
-  --accent-hover: ${theme.accentHover};
+  --strong: ${theme.accentHover};`;
+  return `:root {
+  color-scheme: light;
+  --serif: Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --gap: clamp(1rem, 2vw, 1.6rem);
+${palette(light)}
 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme]) { color-scheme: dark;${palette(dark)} }
+}
+:root[data-scheme="dark"] { color-scheme: dark;${palette(dark)} }
 
-*, *::before, *::after { box-sizing: border-box; }
-
+* { box-sizing: border-box; }
 body {
-  margin: 0;
+  margin: auto;
+  padding: 0 clamp(1rem, 5vw, 4rem);
+  max-width: 78rem;
   min-height: 100vh;
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
+  font: 1rem/1.55 system-ui, sans-serif;
   background: var(--bg);
-  color: var(--text);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 14px;
-  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
-
-a {
-  color: var(--accent);
-  text-decoration: none;
-}
-a:hover {
-  color: var(--accent-hover);
-  text-decoration: underline;
-}
-
-.site-header {
-  text-align: center;
-  padding: 1.25rem 1rem 0.5rem;
-}
-.site-brand {
-  font-size: 1.1rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.container {
-  width: min(1100px, 94vw);
-  margin: 0.5rem auto 2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-  flex: 1;
-}
-
-.panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1rem 1.25rem;
-}
-
-.intro { text-align: center; }
-.intro h1 {
-  margin: 0.5rem 0 0.25rem;
-  font-size: 1.5rem;
-}
-
-.breadcrumbs {
-  font-size: 0.9rem;
-  color: var(--muted);
-  text-align: center;
-  word-break: break-word;
-}
-.breadcrumbs .sep {
-  margin: 0 0.25rem;
-  opacity: 0.65;
-}
-
-.dir-note {
-  margin: 0.9rem auto 0;
-  text-align: left;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-width: 78ch;
-  color: var(--text);
-  font-family: inherit;
-}
-
-.grid {
-  display: grid;
-  gap: 0.85rem;
-}
-.dir-grid {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-}
-.img-grid {
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.18);
-  text-align: center;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-.card:hover {
-  background: var(--surface-hover);
-  border-color: var(--accent);
-  text-decoration: none;
-}
-.card img {
-  max-width: 100%;
-  max-height: 180px;
-  width: auto;
-  height: auto;
-  border-radius: 3px;
-  object-fit: contain;
-}
-.folder-icon {
-  font-size: 1.5rem;
-  color: var(--muted);
-  line-height: 1;
-}
-.card-label {
-  font-size: 0.9rem;
-  word-break: break-word;
-}
-
-.media-list, .file-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
-.media-item {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-.media-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-.media-item audio {
-  width: 100%;
-  max-width: 520px;
-}
-.media-item video {
-  width: 100%;
-  max-width: 720px;
-  max-height: 480px;
-  background: #000;
-  border-radius: 4px;
-}
-
-.tag {
-  display: inline-block;
-  font-size: 0.75rem;
-  font-weight: 700;
-  padding: 0.05rem 0.35rem;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  color: var(--muted);
-}
-.size {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.viewer { text-align: center; }
-.viewer-nav {
+main { flex: 1; }
+section { margin-block: 2.5rem; scroll-margin-top: 1rem; }
+ul, figure, h1, h2, p, pre { margin: 0; padding: 0; }
+ul { list-style: none; }
+a { color: inherit; text-decoration: none; text-underline-offset: .22em; }
+a:hover { color: var(--accent); text-decoration: underline; }
+.intro a { text-decoration: underline; }
+button, input { font: inherit; color: inherit; }
+button { background: none; padding: 0; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+img, video { display: block; max-width: 100%; height: auto; }
+.site-header, .site-footer, .viewer-meta, .file, .text-header, figcaption {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  margin: 0.85rem 0;
-  flex-wrap: wrap;
-}
-.viewer-pos {
-  flex: 1;
-  min-width: 180px;
-}
-.nav-btn {
-  display: inline-block;
-  padding: 0.3rem 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.25);
-}
-.nav-btn.disabled {
-  opacity: 0.35;
-  pointer-events: none;
-}
-
-.image-caption {
-  color: var(--muted);
-  margin: 0.25rem auto 0.75rem;
-  max-width: 72ch;
-}
-
-.viewer-stage {
-  margin: 0.75rem 0;
-  overflow: auto;
-}
-.viewer-img {
-  max-width: 100%;
-  max-height: 78vh;
-  width: auto;
-  height: auto;
-  border-radius: 4px;
-  cursor: zoom-in;
-}
-.viewer-img.zoomed {
-  max-width: none;
-  max-height: none;
-  cursor: zoom-out;
-}
-
-.viewer-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  font-size: 0.85rem;
-  color: var(--muted);
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border);
-}
-
-.text-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
   gap: 1rem;
-  flex-wrap: wrap;
-  margin: 0.75rem 0;
 }
-.text-header h1 {
-  margin: 0;
-  font-size: 1.35rem;
+.site-header {
+  min-height: 5rem;
+  border-bottom: 1px solid var(--line);
+  padding-block: .85rem;
+  gap: 1.5rem;
 }
-.code-block {
-  margin: 0;
-  padding: 1rem;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  overflow-x: auto;
-  white-space: pre;
-  tab-size: 2;
-  line-height: 1.45;
-}
-
-.comments h2 {
-  margin: 0 0 0.75rem;
-  font-size: 1rem;
-  color: var(--muted);
-}
-.comment-list {
-  list-style: none;
-  margin: 0 0 0.85rem;
-  padding: 0;
+.breadcrumbs, .brand, .jump, .viewer-nav, .folder, .caption {
   display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-}
-.comment-list li {
-  padding: 0.4rem 0.6rem;
-  background: rgba(0, 0, 0, 0.22);
-  border-radius: 4px;
-  word-break: break-word;
-}
-.comment-meta {
-  color: var(--muted);
-  font-size: 0.8rem;
-  margin-left: 0.4rem;
-}
-.comment-form {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
   align-items: center;
+  gap: .75rem;
 }
-.comment-form input[type="text"] {
-  flex: 1;
-  min-width: 220px;
-  padding: 0.45rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text);
-  font-family: inherit;
-  font-size: inherit;
-}
-.comment-form button {
-  padding: 0.45rem 0.9rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface-hover);
-  color: var(--accent);
-  font-family: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-.comment-form button:hover {
-  border-color: var(--accent);
-}
-.comment-status {
-  margin: 0.5rem 0 0;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
-.empty-note {
-  text-align: center;
-  color: var(--muted);
-}
-
+.breadcrumbs { flex-wrap: wrap; margin-right: auto; font: .9rem var(--mono); }
+.breadcrumbs span { color: var(--muted); }
+.brand { min-width: 0; font: bold 1.85rem/1 var(--serif); letter-spacing: -.055em; }
+.brand svg { color: #eb522f; flex: none; }
+.brand:hover { text-decoration: none; }
+.jump, .viewer-nav { flex-shrink: 0; font-size: .875rem; font-weight: 500; gap: 1.6rem; }
+.jump a, .nav-btn, .viewer-meta a { padding-block: .65rem; }
+#appearance { width: 44px; height: 44px; flex: none; margin-right: -12px; }
+#appearance svg { display: block; margin: auto; }
+#appearance:hover { color: var(--accent); }
+[aria-pressed="true"] .moon, [aria-pressed="false"] .sun { display: none; }
 .site-footer {
-  text-align: center;
-  padding: 1rem;
-  font-size: 0.8rem;
+  font: .78rem/1.6 var(--mono);
+  color: var(--muted);
+  padding: 1.4rem 0 2rem;
+  border-top: 1px solid var(--line);
+  margin-top: 2.5rem;
+}
+.site-footer a { white-space: nowrap; }
+.intro, .text-header { margin-top: clamp(1.6rem, 3vw, 2.8rem); }
+h1 { font: 500 clamp(2.25rem, 4vw, 3rem)/1.1 var(--serif); letter-spacing: -.045em; }
+.dir-note, .image-caption {
+  color: var(--muted);
+  margin-top: .55rem;
+  max-width: 68ch;
+  white-space: pre-wrap;
+}
+h2 {
+  font: 600 .78rem/1.4 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  margin-bottom: 1rem;
+}
+h2 span { color: var(--muted); font-weight: 400; letter-spacing: 0; }
+h2::after { content: ""; height: 1px; background: var(--line); flex: 1; }
+
+.gallery, .folders, .media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 1.8rem var(--gap);
+}
+.print {
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4/3;
+}
+.print img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.caption { margin-top: .6rem; font-weight: 500; font-size: .925rem; line-height: 1.4; align-items: baseline; }
+.caption span, .file span, .raw-link span, .viewer-pos, .comment-meta {
+  font: .775rem/1.5 var(--mono);
   color: var(--muted);
 }
-.footer-sep { margin: 0 0.4rem; }
+.caption span { color: var(--accent); }
+.img-card:hover .print { background: var(--hover); }
+.folders, .media { grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); }
+.folder { font-weight: 500; gap: 1rem; min-height: 44px; }
+.folder img { width: 5rem; height: 3.6rem; object-fit: contain; background: var(--surface); }
+.folder svg, .folder span:last-child { color: var(--accent); }
+.file { padding: .7rem 0; }
+.file:focus-within { background: var(--hover); }
+.file + .file { border-top: 1px solid var(--line); }
+.file a { margin-right: auto; font-weight: 500; }
+.file span { white-space: nowrap; }
+.file .tag { text-transform: uppercase; min-width: 7ch; }
+audio, video { width: 100%; }
+video { max-height: 55vh; background: #111; }
+
+.viewer, .viewer + .comments { max-width: 60rem; margin-inline: auto; }
+.viewer-stage { margin-block: 1.65rem; overflow: auto; }
+.zoom { display: block; width: 100%; cursor: zoom-in; }
+.zoom:disabled { cursor: default; }
+.zoom:focus-visible { outline: 3px solid var(--ink); outline-offset: -4px; box-shadow: inset 0 0 0 6px var(--bg); }
+.zoom span, .comment-form label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.viewer-img { margin: auto; max-height: 70vh; }
+.zoom[aria-pressed="true"] { cursor: zoom-out; }
+.zoom[aria-pressed="true"] img { max-width: none; max-height: none; }
+figcaption, .text-header { align-items: baseline; }
+.viewer h1 { font-size: 2rem; }
+.raw-link, .viewer-meta { font-size: .875rem; }
+.raw-link { color: var(--accent); white-space: nowrap; }
+.raw-link span { margin-left: .45rem; }
+.viewer-nav { white-space: nowrap; }
+.nav-btn.disabled { color: var(--muted); opacity: .6; }
+.viewer-meta { margin-top: 1.5rem; border-top: 1px solid var(--line); padding-block: .5rem; }
+.text-viewer, .text-viewer + .comments { max-width: 48rem; margin-inline: auto; }
+.prose { font: 1.2rem/1.7 var(--serif); white-space: pre-wrap; margin-top: 2rem; }
+.code-block { padding: 1rem; background: var(--surface); overflow: auto; margin-top: 1.5rem; tab-size: 2; }
+code { font: .9rem/1.6 var(--mono); }
+
+.comment-list li { border-bottom: 1px solid var(--line); padding: .9rem 0; }
+.comment-list li:first-child { padding-top: 0; }
+.comment-meta { display: block; margin-top: .25rem; }
+.comment-form { display: flex; flex-wrap: wrap; gap: .7rem; max-width: 44rem; margin-top: 1.25rem; }
+.comment-form input {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: .6rem .85rem;
+  flex: 1;
+  min-width: 0;
+}
+.comment-form input::placeholder { color: var(--muted); }
+.comment-form button { background: var(--ink); color: var(--bg); padding: .6rem 1.25rem; }
+.comment-form button:hover { background: var(--strong); }
+.turnstile-slot { order: 1; width: 100%; }
+.turnstile-slot:empty, .comment-status:empty { display: none; }
+.comment-status { margin-top: .75rem; font-size: .875rem; }
+
+@media (min-width: 50rem) {
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); margin-block: 2.5rem; }
+  .pair section { margin: 0; }
+}
+@media (max-width: 54rem) {
+  .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .site-header { flex-wrap: wrap; column-gap: 1rem; row-gap: .25rem; }
+  .breadcrumbs { max-width: calc(100% - 3rem); }
+  .jump, .site-header .viewer-nav { order: 1; width: 100%; gap: 0 1.25rem; flex-wrap: wrap; }
+  .site-header .viewer-nav { justify-content: space-between; }
+}
+@media (max-width: 40rem) {
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.3rem .8rem; }
+  .caption { font-size: .875rem; gap: .5rem; margin-top: .45rem; }
+  .caption span { font-size: .75rem; }
+  .brand { font-size: 1.6rem; }
+  .brand svg { width: 28px; }
+  .site-header { min-height: 4rem; padding-block: .55rem; }
+  .jump { font-size: .84rem; gap: 0 clamp(.6rem, 3vw, 1rem); }
+  .jump a { padding-block: .55rem; }
+  section { margin-block: 2rem; }
+  .text-header, figcaption { flex-direction: column; gap: .65rem; }
+  .text-header { margin-top: 1.8rem; }
+  .viewer-meta { flex-direction: column; align-items: stretch; gap: 0; }
+  .viewer-nav { justify-content: space-between; }
+  .viewer-meta > a { align-self: center; }
+  .viewer-stage { margin-block: 1.15rem; }
+  .viewer-nav .nav-btn { padding-block: .75rem; }
+  .file { font-size: .9rem; gap: .65rem; }
+  .file span { font-size: .7rem; }
+  .site-footer { margin-top: 1rem; }
+  .code-block { white-space: pre-wrap; }
+  .prose { font-size: 1.125rem; line-height: 1.6; margin-top: 1.4rem; }
+}
 `;
 }
 
 export function renderClientScript(): string {
   return `(() => {
+  const appearance = document.getElementById("appearance");
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  function setScheme(mode) {
+    document.documentElement.dataset.scheme = mode;
+    appearance.setAttribute("aria-pressed", String(mode === "dark"));
+  }
+  function syncScheme() {
+    let mode;
+    try { mode = localStorage.getItem("splorp-theme"); } catch {}
+    setScheme(mode === "light" || mode === "dark" ? mode : system.matches ? "dark" : "light");
+  }
+  syncScheme();
+  window.addEventListener("pageshow", syncScheme);
+  system.addEventListener?.("change", syncScheme);
+  appearance.hidden = false;
+  appearance.addEventListener("click", () => {
+    const mode = document.documentElement.dataset.scheme === "dark" ? "light" : "dark";
+    setScheme(mode);
+    try {
+      if (system.matches === (mode === "dark")) localStorage.removeItem("splorp-theme");
+      else localStorage.setItem("splorp-theme", mode);
+    } catch {}
+  });
+
   const viewer = document.querySelector("[data-back-href]");
   if (viewer) {
     document.addEventListener("keydown", (event) => {
@@ -698,9 +592,12 @@ export function renderClientScript(): string {
     });
   }
 
-  const img = document.querySelector(".viewer-img");
-  if (img) {
-    img.addEventListener("click", () => img.classList.toggle("zoomed"));
+  const zoom = document.querySelector(".zoom");
+  if (zoom) {
+    zoom.disabled = false;
+    zoom.addEventListener("click", () => {
+      zoom.setAttribute("aria-pressed", String(zoom.getAttribute("aria-pressed") !== "true"));
+    });
   }
 
   const section = document.querySelector("[data-comments-target]");
@@ -714,13 +611,18 @@ export function renderClientScript(): string {
   const status = section.querySelector(".comment-status");
   const turnstileSlot = form.querySelector(".turnstile-slot");
 
+  const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  let widgetId;
+
   function appendComment(comment) {
     const li = document.createElement("li");
     const text = document.createElement("span");
     text.textContent = comment.body;
-    const meta = document.createElement("span");
+    const meta = document.createElement("time");
     meta.className = "comment-meta";
-    meta.textContent = "(" + comment.maskedIp + " " + comment.createdAt + ")";
+    meta.dateTime = comment.createdAt;
+    const date = new Date(comment.createdAt);
+    meta.textContent = Number.isNaN(date.getTime()) ? comment.createdAt : dates.format(date);
     li.appendChild(text);
     li.appendChild(meta);
     list.appendChild(li);
@@ -729,7 +631,7 @@ export function renderClientScript(): string {
   function renderTurnstileWhenReady(attempt) {
     if (!siteKey) return;
     if (window.turnstile) {
-      window.turnstile.render(turnstileSlot, { sitekey: siteKey });
+      widgetId = window.turnstile.render(turnstileSlot, { sitekey: siteKey });
     } else if (attempt < 100) {
       setTimeout(() => renderTurnstileWhenReady(attempt + 1), 100);
     }
@@ -771,6 +673,8 @@ export function renderClientScript(): string {
       status.textContent = "Comment added.";
     } catch {
       status.textContent = "Network error.";
+    } finally {
+      if (widgetId !== undefined) window.turnstile.reset(widgetId);
     }
   });
 })();

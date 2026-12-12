@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, open, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import sharp from "sharp";
@@ -9,7 +11,6 @@ import { parseRangeHeader } from "./range.ts";
 import {
   handleCommentsRequest,
   ipKey,
-  maskIp,
   normalizeTarget,
   serveRawAsset,
   validateCommentBody,
@@ -28,7 +29,8 @@ async function makePng(destPath: string, width: number, height: number, r: numbe
 
 function fakeAssetsWithManifest(targets: string[] | null): AssetsLike {
   return {
-    async fetch() {
+    async fetch(req) {
+      if (req.url.endsWith("/comments.json")) return Response.json({ enabled: true });
       if (targets === null) {
         return new Response("not found", { status: 404 });
       }
@@ -107,6 +109,9 @@ describe("buildSite", () => {
       assert.ok(img1Html.includes("First &lt;Photo&gt;"));
       assert.ok(img1Html.includes("Line two<br>Line three"));
       assert.ok(img1Html.includes("(1/2)"));
+      assert.match(img1Html, /<button class="zoom" type="button" aria-pressed="false"/);
+      assert.match(img1Html, /<label for="comment-body">Comment<\/label>/);
+      assert.match(img1Html, /<input id="comment-body"/);
       assert.ok(img1Html.includes("/_view/album/02.png.html"));
 
       const thumbStat = await stat(path.join(projectDir, "dist", "_thumbs", "album", "01.png.webp"));
@@ -247,68 +252,20 @@ describe("serveRawAsset", () => {
 });
 
 describe("worker comments API", () => {
-  function createMockDb(): CommentsDbLike {
-    const rows: Array<{
-      id: number;
-      target: string;
-      author_ip_hash: string;
-      masked_ip: string;
-      body: string;
-      created_at: string;
-    }> = [];
-    let seq = 1;
-
+  function createTestDb(): CommentsDbLike {
+    const db = new DatabaseSync(":memory:");
+    db.exec(readFileSync("migrations/0001_comments.sql", "utf8"));
     return {
-      prepare(query: string) {
+      prepare(query) {
+        const statement = db.prepare(query);
         return {
-          bind(...values: unknown[]) {
+          bind(...values: SQLInputValue[]) {
             return {
               async all<T>() {
-                if (query.includes("ORDER BY id DESC")) {
-                  const target = String(values[0]);
-                  const results = rows
-                    .filter((r) => r.target === target)
-                    .slice(-200)
-                    .reverse()
-                    .map((r) => ({ id: r.id, maskedIp: r.masked_ip, body: r.body, createdAt: r.created_at }));
-                  return { results: results as T[] };
-                }
-                throw new Error(`Unexpected query: ${query}`);
+                return { results: statement.all(...values) as T[] };
               },
               async first<T>() {
-                if (query.startsWith("INSERT INTO comments")) {
-                  // bind order: target, ipHash, maskedIp, body, target, ipHash, body, target, ipHash
-                  const [target, ipHash, maskedIp, body] = values.map(String);
-                  const recent3 = rows.filter((r) => r.target === target).slice(-3).reverse();
-                  const dupe = recent3.some((r) => r.author_ip_hash === ipHash && r.body === body);
-                  const sameIpCount = recent3.filter((r) => r.author_ip_hash === ipHash).length;
-                  if (dupe || sameIpCount >= 3) return null;
-                  const row = {
-                    id: seq++,
-                    target,
-                    author_ip_hash: ipHash,
-                    masked_ip: maskedIp,
-                    body,
-                    created_at: "2026-12-09T00:00:00Z",
-                  };
-                  rows.push(row);
-                  return {
-                    id: row.id,
-                    maskedIp: row.masked_ip,
-                    body: row.body,
-                    createdAt: row.created_at,
-                  } as T;
-                }
-                if (query.includes("AS dupes")) {
-                  // bind order: target, ipHash, body, target, ipHash
-                  const [target, ipHash, body] = values.map(String);
-                  const recent3 = rows.filter((r) => r.target === target).slice(-3).reverse();
-                  return {
-                    dupes: recent3.filter((r) => r.author_ip_hash === ipHash && r.body === body).length,
-                    recent: recent3.filter((r) => r.author_ip_hash === ipHash).length,
-                  } as T;
-                }
-                throw new Error(`Unexpected query: ${query}`);
+                return (statement.get(...values) as T | undefined) ?? null;
               },
             };
           },
@@ -318,15 +275,15 @@ describe("worker comments API", () => {
   }
 
   it("masks IPv4 and IPv6 addresses and validates targets/bodies", () => {
-    assert.equal(maskIp("203.0.113.42"), "203.0.113.x");
-    assert.equal(maskIp("2001:db8:85a3::8a2e:370:7334"), "2001:db8:85a3::x");
+    assert.equal(ipKey("203.0.113.42"), "203.0.113.0/24");
+    assert.equal(ipKey("2001:db8:85a3::8a2e:370:7334"), "2001:db8:85a3::/48");
     // compressed forms never leak host bits beyond the /48 prefix
-    assert.equal(maskIp("2001:db8::dead:beef"), "2001:db8:0::x");
-    assert.equal(maskIp("2606:4700::6810:84e5"), "2606:4700:0::x");
+    assert.equal(ipKey("2001:db8::dead:beef"), "2001:db8:0::/48");
+    assert.equal(ipKey("2606:4700::6810:84e5"), "2606:4700:0::/48");
     // v4-mapped v6 is masked exactly like the plain IPv4
-    assert.equal(maskIp("::ffff:198.51.100.23"), "198.51.100.x");
-    assert.equal(maskIp("garbage"), "unknown");
-    assert.equal(maskIp(""), "unknown");
+    assert.equal(ipKey("::ffff:198.51.100.23"), "198.51.100.0/24");
+    assert.equal(ipKey("garbage"), "unknown");
+    assert.equal(ipKey(""), "unknown");
 
     // ipKey: rotation inside a /48 (and a fortiori a /64) shares one identity
     assert.equal(ipKey("2001:db8:dead:beef::1"), ipKey("2001:db8:dead:cafe::99"));
@@ -352,7 +309,7 @@ describe("worker comments API", () => {
   });
 
   it("posts, lists, deduplicates, and rate-limits comments", async () => {
-    const db = createMockDb();
+    const db = createTestDb();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const post = (body: string, ip = "198.51.100.7", target = "album/01.png") =>
       handleCommentsRequest(
@@ -366,8 +323,8 @@ describe("worker comments API", () => {
 
     const r1 = await post("Nice shot!");
     assert.equal(r1.status, 201);
-    const d1 = (await r1.json()) as { comment: { maskedIp: string; body: string } };
-    assert.equal(d1.comment.maskedIp, "198.51.100.x");
+    const d1 = (await r1.json()) as { comment: { body: string } };
+    assert.ok(!("maskedIp" in d1.comment));
     assert.equal(d1.comment.body, "Nice shot!");
 
     assert.equal((await post("Nice shot!")).status, 409);
@@ -379,7 +336,7 @@ describe("worker comments API", () => {
 
     const listRes = await handleCommentsRequest(
       new Request("https://example.com/api/comments?target=album/01.png"),
-      { COMMENTS_DB: db },
+      { COMMENTS_DB: db, ASSETS: assets },
     );
     assert.equal(listRes.status, 200);
     const listData = (await listRes.json()) as { enabled: boolean; comments: Array<{ body: string }> };
@@ -388,7 +345,7 @@ describe("worker comments API", () => {
   });
 
   it("rate-limits IPv6 rotation within a /48 as one identity", async () => {
-    const db = createMockDb();
+    const db = createTestDb();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const postV6 = (body: string, ip: string) =>
       handleCommentsRequest(
@@ -410,7 +367,7 @@ describe("worker comments API", () => {
   });
 
   it("rejects non-JSON content types and oversized bodies", async () => {
-    const db = createMockDb();
+    const db = createTestDb();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const formPost = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -434,7 +391,7 @@ describe("worker comments API", () => {
   });
 
   it("rejects comments to targets not in the build manifest", async () => {
-    const db = createMockDb();
+    const db = createTestDb();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const res = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -450,7 +407,7 @@ describe("worker comments API", () => {
   });
 
   it("throws when the targets manifest is unavailable (worker catches it as a 500)", async () => {
-    const db = createMockDb();
+    const db = createTestDb();
     const assets = fakeAssetsWithManifest(null);
     const request = new Request("https://example.com/api/comments", {
       method: "POST",

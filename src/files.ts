@@ -1,4 +1,4 @@
-import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 export type FileKind = "image" | "audio" | "video" | "text" | "code" | "archive";
@@ -14,7 +14,6 @@ export interface FileEntry {
   absPath: string;
   kind: FileKind;
   size: number;
-  mtimeMs: number;
   meta: DotText | null;
 }
 
@@ -24,7 +23,6 @@ export interface DirectoryNode {
   absPath: string;
   indexText: DotText | null;
   dirThumbAbsPath: string | null;
-  dirThumbName: string | null;
   noDirComments: boolean;
   subdirs: DirectoryNode[];
   images: FileEntry[];
@@ -72,7 +70,7 @@ const ARCHIVE_EXTS = new Set([".zip", ".rar", ".7z", ".arj", ".arc", ".lzh", ".l
 const COMPOUND_ARCHIVE_SUFFIXES = [".tar.gz", ".tar.bz", ".tar.bz2", ".tar.xz"];
 const DIR_THUMB_CANDIDATES = [".dir.jpg", ".dir.jpeg", ".dir.png", ".dir.webp", ".dir.gif"];
 
-const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+const naturalCompare = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
 
 export function classifyFile(filename: string): FileKind | null {
   const lower = filename.toLowerCase();
@@ -110,14 +108,22 @@ export function encodePathSegments(relPath: string): string {
     .join("/");
 }
 
-export async function readDotText(filePath: string, realRoot?: string): Promise<DotText | null> {
+export function rawPath(file: FileEntry): string {
+  return file.kind === "code" ? file.relPath + ".txt" : file.relPath;
+}
+
+async function regularFile(filePath: string): Promise<boolean> {
   try {
-    if (realRoot) {
-      const resolved = await realpath(filePath).catch(() => null);
-      if (!resolved || (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep))) {
-        return null;
-      }
-    }
+    return (await lstat(filePath)).isFile();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+export async function readDotText(filePath: string): Promise<DotText | null> {
+  if (!(await regularFile(filePath))) return null;
+  try {
     const raw = await readFile(filePath, "utf8");
     const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const newlineIdx = normalized.indexOf("\n");
@@ -134,53 +140,15 @@ export async function readDotText(filePath: string, realRoot?: string): Promise<
   }
 }
 
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function isInsideRoot(targetPath: string, realRoot: string): Promise<boolean> {
-  try {
-    const resolved = await realpath(targetPath);
-    return resolved === realRoot || resolved.startsWith(realRoot + path.sep);
-  } catch {
-    return false;
-  }
-}
-
-export async function scanTree(contentRoot: string): Promise<DirectoryNode> {
-  const realRoot = await realpath(contentRoot);
-  return scanDirectory(realRoot, "", realRoot, new Set([realRoot]));
-}
-
-async function scanDirectory(
-  absDir: string,
-  relPath: string,
-  realRoot: string,
-  visited: Set<string>,
-): Promise<DirectoryNode> {
-  const indexText = await readDotText(path.join(absDir, ".index.txt"), realRoot);
-
-  let noDirComments = false;
-  {
-    const nodirPath = path.join(absDir, ".nodircomments");
-    const resolved = await realpath(nodirPath).catch(() => null);
-    if (resolved && (resolved === realRoot || resolved.startsWith(realRoot + path.sep))) {
-      noDirComments = true;
-    }
-  }
+export async function scanTree(absDir: string, relPath = ""): Promise<DirectoryNode> {
+  const indexText = await readDotText(path.join(absDir, ".index.txt"));
+  const noDirComments = await regularFile(path.join(absDir, ".nodircomments"));
 
   let dirThumbAbsPath: string | null = null;
-  let dirThumbName: string | null = null;
   for (const candidate of DIR_THUMB_CANDIDATES) {
     const candidatePath = path.join(absDir, candidate);
-    if ((await fileExists(candidatePath)) && (await isInsideRoot(candidatePath, realRoot))) {
+    if (await regularFile(candidatePath)) {
       dirThumbAbsPath = candidatePath;
-      dirThumbName = candidate;
       break;
     }
   }
@@ -191,7 +159,6 @@ async function scanDirectory(
     absPath: absDir,
     indexText,
     dirThumbAbsPath,
-    dirThumbName,
     noDirComments,
     subdirs: [],
     images: [],
@@ -203,21 +170,16 @@ async function scanDirectory(
   };
 
   const entries = await readdir(absDir, { withFileTypes: true });
-  entries.sort((a, b) => naturalCompare(a.name, b.name));
+  entries.sort((a, b) => naturalCompare(a.name, b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
   for (const entry of entries) {
     if (entry.name.startsWith(".")) continue;
     const entryAbs = path.join(absDir, entry.name);
-    const entryReal = await realpath(entryAbs).catch(() => null);
-    if (!entryReal || (entryReal !== realRoot && !entryReal.startsWith(realRoot + path.sep))) continue;
-
-    const entryStat = await stat(entryAbs);
+    const entryStat = await lstat(entryAbs);
     const entryRel = relPath ? `${relPath}/${entry.name}` : entry.name;
 
     if (entryStat.isDirectory()) {
-      if (visited.has(entryReal)) continue;
-      visited.add(entryReal);
-      node.subdirs.push(await scanDirectory(entryAbs, entryRel, realRoot, visited));
+      node.subdirs.push(await scanTree(entryAbs, entryRel));
       continue;
     }
 
@@ -228,7 +190,7 @@ async function scanDirectory(
     const metaName = `.${entry.name}.txt`;
     const meta =
       kind === "image" && Buffer.byteLength(metaName) <= 255
-        ? await readDotText(path.join(absDir, metaName), realRoot)
+        ? await readDotText(path.join(absDir, metaName))
         : null;
     const fileEntry: FileEntry = {
       name: entry.name,
@@ -236,7 +198,6 @@ async function scanDirectory(
       absPath: entryAbs,
       kind,
       size: entryStat.size,
-      mtimeMs: entryStat.mtimeMs,
       meta,
     };
 

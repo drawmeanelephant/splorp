@@ -1,8 +1,8 @@
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { constants, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./config.ts";
-import { scanTree, type DirectoryNode, type FileEntry } from "./files.ts";
+import { loadConfig, type BlorpConfig } from "./config.ts";
+import { rawPath, scanTree, type DirectoryNode, type FileEntry } from "./files.ts";
 import {
   dirThumbHref,
   renderClientScript,
@@ -29,30 +29,25 @@ const HEADERS_FILE = `/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: same-origin
   X-Frame-Options: DENY
-
-/_assets/*
-  Cache-Control: public, max-age=86400
-
-/_thumbs/*
-  Cache-Control: public, max-age=604800
-
-/_raw/*
-  Cache-Control: public, max-age=604800
+  Cache-Control: public, no-cache
 `;
 
+const OUTPUT_MARKER = ".splorp-output";
+const OUTPUT_VERSION = "splorp-1";
 const MAX_ASSET_BYTES = 25 * 1024 * 1024;
 const MAX_ASSET_FILES = 20_000;
 
 async function copyEntry(file: FileEntry, outDir: string, sizes: Record<string, number>): Promise<void> {
-  sizes[file.relPath] = file.size;
+  const rel = rawPath(file);
+  sizes[rel] = file.size;
   if (file.size > MAX_ASSET_BYTES) {
     throw new Error(
       `"${file.relPath}" is ${Math.round(file.size / 1024 / 1024)} MiB — Cloudflare static assets are limited to 25 MiB per file on the free tier. Host oversized media externally (e.g. R2) or shrink it.`,
     );
   }
-  const dest = path.join(outDir, "_raw", ...file.relPath.split("/"));
+  const dest = path.join(outDir, "_raw", ...rel.split("/"));
   await mkdir(path.dirname(dest), { recursive: true });
-  await copyFile(file.absPath, dest);
+  await copyFile(file.absPath, dest, constants.COPYFILE_EXCL);
 }
 
 async function countFiles(dir: string): Promise<number> {
@@ -75,68 +70,96 @@ export async function buildSite(
 ): Promise<BuildSummary> {
   const started = Date.now();
   const config = await loadConfig(rootDir, options.configFile);
-  const contentRoot = path.resolve(rootDir, config.contentDir);
-  const outDir = path.resolve(rootDir, config.outDir);
-  const cacheDir = path.resolve(rootDir, ".splorp-cache");
-
-  // Refuse output paths that would destroy the source tree or the project
-  // itself — rm(outDir) below is recursive and unforgiving.
-  const sep = path.sep;
-  const isSameOrAncestor = (a: string, b: string) => a === b || b.startsWith(a + sep);
-  const destroysContent = isSameOrAncestor(outDir, contentRoot) || isSameOrAncestor(contentRoot, outDir);
-  const destroysProject = isSameOrAncestor(outDir, rootDir);
-  if (destroysContent || destroysProject) {
-    throw new Error(
-      `Refusing to build: outDir "${config.outDir}" overlaps the content directory or project root, and the build wipes it before writing. Choose a dedicated output directory like "dist".`,
-    );
+  const root = await realpath(rootDir);
+  const input = path.resolve(root, config.contentDir);
+  if (!(await lstat(input)).isDirectory()) throw new Error(`Expected a real content directory at ${input}`);
+  const contentRoot = await realpath(input);
+  const dist = path.join(root, "dist");
+  const cacheDir = path.join(root, ".splorp-cache");
+  for (const dir of [dist, cacheDir]) {
+    const info = await lstat(dir).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (info && !info.isDirectory()) throw new Error(`Expected a real directory at ${dir}`);
+    const content = path.join(contentRoot.toLowerCase(), path.sep);
+    const output = path.join(dir.toLowerCase(), path.sep);
+    if (content.startsWith(output) || output.startsWith(content)) {
+      throw new Error(`Refusing to build: content overlaps ${dir}`);
+    }
   }
 
-  await mkdir(contentRoot, { recursive: true });
-  await rm(outDir, { recursive: true, force: true });
+  const tree = await scanTree(contentRoot);
+  const stage = await mkdtemp(path.join(root, ".splorp-build-"));
+  const next = path.join(stage, "next");
+  const previous = path.join(stage, "previous");
+  let backup = false;
+  try {
+    const summary = await renderSite(config, tree, next, cacheDir);
+    const entries = await readdir(dist).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    if (entries) {
+      const marker = path.join(dist, OUTPUT_MARKER);
+      const owned = entries.includes(OUTPUT_MARKER) && (await lstat(marker)).isFile()
+        && (await readFile(marker, "utf8")) === OUTPUT_VERSION;
+      if (entries.length && !owned) {
+        throw new Error("Refusing to replace unmarked dist. Move it aside and rebuild.");
+      }
+      await rename(dist, previous);
+      backup = true;
+    }
+    try {
+      await rename(next, dist);
+    } catch (err) {
+      if (backup) await rename(previous, dist);
+      backup = false;
+      throw err;
+    }
+    backup = false;
+    summary.durationMs = Date.now() - started;
+    if (!options.quiet) {
+      console.log(
+        `Built ${summary.directories} dir(s), ${summary.images} image(s) (${summary.thumbnailsGenerated} new thumbs, ${summary.thumbnailsCached} cached), ${summary.filesCopied} file(s) -> dist/ in ${summary.durationMs}ms`,
+      );
+    }
+    return summary;
+  } catch (err) {
+    if (backup) throw new Error(`Restore previous build from ${previous}`, { cause: err });
+    if (["EISDIR", "ENOTDIR", "EEXIST"].includes((err as NodeJS.ErrnoException).code ?? "")) {
+      throw new Error(`Generated paths collide: ${err}`, { cause: err });
+    }
+    throw err;
+  } finally {
+    if (!backup) await rm(stage, { recursive: true, force: true });
+  }
+}
+
+async function renderSite(config: BlorpConfig, tree: DirectoryNode, outDir: string, cacheDir: string): Promise<BuildSummary> {
   await mkdir(path.join(outDir, "_assets"), { recursive: true });
 
-  await writeFile(path.join(outDir, "_assets", "style.css"), renderStylesheet(config.theme), "utf8");
+  await writeFile(path.join(outDir, "_assets", "style.css"), renderStylesheet(config.theme, config.lightTheme), "utf8");
   await writeFile(path.join(outDir, "_assets", "app.js"), renderClientScript(), "utf8");
   await writeFile(path.join(outDir, "404.html"), renderNotFoundPage(config), "utf8");
   await writeFile(path.join(outDir, "_headers"), HEADERS_FILE, "utf8");
+  await writeFile(path.join(outDir, OUTPUT_MARKER), OUTPUT_VERSION);
 
-  const tree = await scanTree(contentRoot);
-
-  // Content whose output paths would collide with generated files must fail
-  // fast with a clear error instead of crashing mid-build with EISDIR/EEXIST.
-  const RESERVED_TOP_LEVEL = new Set(["_raw", "_view", "_thumbs", "_assets", "_headers", "_redirects", "404.html", "index.html"]);
-  const topLevelNames = [
-    ...tree.subdirs.filter((d) => !d.relPath.includes("/")).map((d) => d.relPath),
-    ...tree.images.filter((f) => !f.relPath.includes("/")).map((f) => f.name),
-    ...[...tree.audio, ...tree.video, ...tree.texts, ...tree.code, ...tree.archives]
-      .filter((f) => !f.relPath.includes("/"))
-      .map((f) => f.name),
-  ];
-  // Derived outputs append suffixes (".html" viewer pages, ".webp" thumbnails),
-  // so source names must leave 5 bytes of headroom under the 255-byte limit.
-  const checkNameLengths = (d: typeof tree): string | null => {
-    for (const f of [...d.images, ...d.audio, ...d.video, ...d.texts, ...d.code, ...d.archives]) {
-      if (Buffer.byteLength(f.name) > 250) return f.relPath;
+  const reserved = new Set(["_raw", "_view", "_thumbs", "_assets", "_headers", "_redirects", "404.html", "api"]);
+  function validate(dir: DirectoryNode) {
+    if (dir.name.toLowerCase() === "index.html" || (!dir.relPath.includes("/") && reserved.has(dir.name.toLowerCase()))) {
+      throw new Error(`Directory "${dir.relPath}" collides with a reserved output name.`);
     }
-    for (const sub of d.subdirs) {
-      const hit = checkNameLengths(sub);
-      if (hit) return hit;
+    const siblings = new Map([...dir.subdirs, ...dir.texts].map(item => [item.name.toLowerCase(), item.relPath]));
+    for (const file of [...dir.images, ...dir.texts, ...dir.code]) {
+      const name = file.name.toLowerCase();
+      const conflict = siblings.get(name + ".html")
+        ?? (file.kind === "code" ? siblings.get(name + ".txt") : undefined)
+        ?? (file.kind === "image" && config.thumbnails.enabled ? siblings.get(name + ".webp") : undefined);
+      if (conflict) throw new Error(`Generated output for "${file.relPath}" collides with "${conflict}".`);
+      if (Buffer.byteLength(file.name) > 250) throw new Error(`Shorten "${file.relPath}" to 250 bytes for viewer output.`);
     }
-    return null;
-  };
-  const tooLong = checkNameLengths(tree);
-  if (tooLong) {
-    throw new Error(
-      `Content item "${tooLong}" has a filename over 250 bytes. Viewer pages and thumbnails append suffixes that would exceed the 255-byte filesystem limit; shorten the name.`,
-    );
+    for (const child of dir.subdirs) validate(child);
   }
-
-  const collision = topLevelNames.find((n) => RESERVED_TOP_LEVEL.has(n));
-  if (collision) {
-    throw new Error(
-      `Content item "${collision}" collides with a reserved output name (${[...RESERVED_TOP_LEVEL].join(", ")}). Rename it or nest it inside a subdirectory.`,
-    );
-  }
+  validate(tree);
 
   const summary: BuildSummary = {
     directories: 0,
@@ -185,10 +208,7 @@ export async function buildSite(
       await copyEntry(img, outDir, assetSizes);
       summary.filesCopied++;
 
-      // The ".webp" suffix can push an already-max-length filename past the
-      // 255-byte component limit; those images publish without a thumbnail.
-      const thumbNameBytes = Buffer.byteLength(`${img.name}.webp`);
-      if (config.thumbnails.enabled && thumbNameBytes <= 255) {
+      if (config.thumbnails.enabled) {
         const thumbOut = path.join(outDir, "_thumbs", ...img.relPath.split("/")) + ".webp";
         const generated = await generateThumbnail(img.absPath, thumbOut, cacheDir, config.thumbnails);
         if (generated) {
@@ -253,14 +273,6 @@ export async function buildSite(
   if (outputFileCount > MAX_ASSET_FILES) {
     throw new Error(
       `Build produced ${outputFileCount} files — Cloudflare static assets are limited to ${MAX_ASSET_FILES} files per Worker version on the free tier.`,
-    );
-  }
-
-  summary.durationMs = Date.now() - started;
-
-  if (!options.quiet) {
-    console.log(
-      `Built ${summary.directories} dir(s), ${summary.images} image(s) (${summary.thumbnailsGenerated} new thumbs, ${summary.thumbnailsCached} cached), ${summary.filesCopied} file(s) -> ${config.outDir}/ in ${summary.durationMs}ms`,
     );
   }
 

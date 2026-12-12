@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import type { ThumbnailConfig } from "./config.ts";
@@ -16,48 +16,51 @@ export async function generateThumbnail(
   cacheDir: string,
   opts: ThumbnailConfig,
 ): Promise<GeneratedThumb | null> {
-  const contentHash = createHash("sha256")
-    .update(await readFile(srcPath))
-    .digest("hex")
-    .slice(0, 24);
-  const cacheKey = createHash("sha256")
-    .update(`${contentHash}|${opts.maxWidth}x${opts.height}@${opts.quality}`)
-    .digest("hex")
-    .slice(0, 32);
-
-  const cachedWebp = path.join(cacheDir, `${cacheKey}.webp`);
-  const cachedMeta = path.join(cacheDir, `${cacheKey}.json`);
-
+  const source = await readFile(srcPath);
+  const key = createHash("sha256")
+    .update(`webp-v2:${opts.maxWidth}x${opts.height}@${opts.quality}:`)
+    .update(source)
+    .digest("hex");
+  const cached = path.join(cacheDir, key + ".webp");
   await mkdir(path.dirname(outPath), { recursive: true });
   await mkdir(cacheDir, { recursive: true });
 
+  // Read dimensions from the actual WebP, never from a second, independently writable file.
+  let hit;
   try {
-    const metaRaw = await readFile(cachedMeta, "utf8");
-    const meta = JSON.parse(metaRaw) as { width: number; height: number };
-    await copyFile(cachedWebp, outPath);
-    return { width: meta.width, height: meta.height, fromCache: true };
+    if ((await lstat(cached)).isFile()) {
+      const data = await readFile(cached);
+      const { format, width, height } = await sharp(data).metadata();
+      if (format === "webp" && data.readUInt32LE(4) + 8 === data.length &&
+          width > 0 && height > 0 && width <= opts.maxWidth && height <= opts.height) {
+        hit = { data, width, height };
+      }
+    }
   } catch {
-    // Cache miss — generate thumbnail below.
+    // Missing or damaged cache entries are regenerated.
+  }
+  if (hit) {
+    await writeFile(outPath, hit.data, { flag: "wx" });
+    return { width: hit.width, height: hit.height, fromCache: true };
   }
 
+  const thumb = await sharp(source, { animated: false })
+    .rotate()
+    .resize({ width: opts.maxWidth, height: opts.height, fit: "inside", withoutEnlargement: true })
+    .webp({ quality: opts.quality })
+    .toBuffer({ resolveWithObject: true })
+    .catch((err) => {
+      console.warn(`Skipping thumbnail for ${srcPath}: ${err}`);
+      return null;
+    });
+  if (!thumb) return null;
+  await writeFile(outPath, thumb.data, { flag: "wx" });
+  const temp = cached + "." + randomUUID();
   try {
-    const { data, info } = await sharp(srcPath, { animated: false })
-      .rotate()
-      .resize({
-        width: opts.maxWidth,
-        height: opts.height,
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .webp({ quality: opts.quality })
-      .toBuffer({ resolveWithObject: true });
-
-    await writeFile(outPath, data);
-    await writeFile(cachedWebp, data);
-    await writeFile(cachedMeta, JSON.stringify({ width: info.width, height: info.height }));
-
-    return { width: info.width, height: info.height, fromCache: false };
-  } catch {
-    return null;
+    await writeFile(temp, thumb.data, { flag: "wx" });
+    await rename(temp, cached);
+  } finally {
+    await rm(temp, { force: true });
   }
+  return { width: thumb.info.width, height: thumb.info.height, fromCache: false };
 }

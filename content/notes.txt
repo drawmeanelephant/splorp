@@ -1,5 +1,7 @@
-BlorpScript 2.0 notes
+Sketchbook notes
 
-This is a plain text file rendered cleanly in the browser with full HTML escaping.
-Original BlorpScript (v1.7.12, 2001) rendered .txt files raw without escaping.
-Now everything is escaped by default and served statically from Cloudflare Workers.
+These landscapes began with a few simple shapes. The trickiest part was getting the horizon in the right place. Each ridge is a line with a little randomness in it, and a layer of grain pulls the colors together.
+
+The prints are WebP files. Each has a matching text file for its title and caption. The demo folder holds two of the original Splorp test images.
+
+To make a gallery of your own, replace the examples in content/ with your files. Put a title on the first line of .index.txt and a short note underneath it. Splorp will take care of the rest.

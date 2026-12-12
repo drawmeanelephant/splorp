@@ -18,7 +18,7 @@
   // Wrangler auto-provisions the database on first deploy (no database_id needed).
   // After deploying once, apply the schema:
   //   npx wrangler d1 migrations apply splorp-comments --remote
-  // To disable live comments entirely, delete this block — the UI hides itself.
+  // Disable comments in splorp.config.json before removing this binding.
   "d1_databases": [
     {
       "binding": "COMMENTS_DB",
