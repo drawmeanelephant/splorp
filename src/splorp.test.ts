@@ -197,6 +197,25 @@ describe("serveRawAsset", () => {
       headers: range ? { range } : {},
     });
 
+  function withManifest(size: number, asset: Response): AssetsLike {
+    return {
+      async fetch(request) {
+        return new URL(request.url).pathname === "/_assets/sizes.json"
+          ? Response.json({ "clip.mp4": size })
+          : asset;
+      },
+    };
+  }
+
+  function chunked(...chunks: string[]): Response {
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    }));
+  }
+
   it("serves active file types as plain text even at /_raw/", async () => {
     for (const path of ["/_raw/evil.html", "/_raw/evil.svg", "/_raw/evil.xml"]) {
       const res = await serveRawAsset(req(undefined, path), rawAssets("<script>alert(1)</script>"));
@@ -209,7 +228,7 @@ describe("serveRawAsset", () => {
   it("forces octet-stream when the asset server declares no content type", async () => {
     const untyped: AssetsLike = {
       async fetch() {
-        return new Response("binary-ish", { status: 200 });
+        return chunked("binary-ish");
       },
     };
     const res = await serveRawAsset(req(undefined, "/_raw/blob.bin"), untyped);
@@ -235,7 +254,72 @@ describe("serveRawAsset", () => {
     const res = await serveRawAsset(req("bytes=-3"), rawAssets("0123456789"));
     assert.equal(res.status, 206);
     assert.equal(res.headers.get("content-range"), "bytes 7-9/10");
+    assert.equal(res.headers.get("content-length"), "3");
     assert.equal(await res.text(), "789");
+  });
+
+  it("fails a range body if the source ends before the requested end", async () => {
+    const res = await serveRawAsset(req("bytes=8-11"), withManifest(12, chunked("01234567", "89")));
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("content-range"), "bytes 8-11/12");
+    assert.equal(res.headers.get("content-length"), "4");
+    await assert.rejects(res.text());
+  });
+
+  it("fails a bounded range even if the source ends before the requested start", async () => {
+    const res = await serveRawAsset(req("bytes=7-8"), withManifest(10, chunked("0123")));
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("content-range"), "bytes 7-8/10");
+    assert.equal(res.headers.get("content-length"), "2");
+    await assert.rejects(res.text());
+  });
+
+  it("rejects a shifted suffix when a chunk exceeds the manifest size", async () => {
+    const res = await serveRawAsset(req("bytes=-3"), withManifest(8, chunked("0123456789")));
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("content-range"), "bytes 5-7/8");
+    assert.equal(res.headers.get("content-length"), "3");
+    await assert.rejects(res.text());
+  });
+
+  it("checks for another chunk before delivering the complete suffix", async () => {
+    const res = await serveRawAsset(req("bytes=-3"), withManifest(8, chunked("012345", "67", "89")));
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("content-range"), "bytes 5-7/8");
+    assert.equal(res.headers.get("content-length"), "3");
+    const reader = res.body!.getReader();
+    let received = 0;
+    await assert.rejects(async () => {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        received += value.byteLength;
+      }
+    });
+    assert.ok(received < 3);
+  });
+
+  it("uses the asset content-length over a stale manifest for a multi-chunk suffix", async () => {
+    const asset = chunked("01234567", "89", "");
+    asset.headers.set("content-length", "10");
+    const res = await serveRawAsset(req("bytes=-3"), withManifest(8, asset));
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("content-range"), "bytes 7-9/10");
+    assert.equal(res.headers.get("content-length"), "3");
+    assert.equal(await res.text(), "789");
+  });
+
+  it("finishes a bounded range without waiting for the rest of the asset", { timeout: 1000 }, async () => {
+    const asset = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("012345"));
+      },
+    }));
+    const res = await serveRawAsset(req("bytes=2-5"), withManifest(10, asset));
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get("content-range"), "bytes 2-5/10");
+    assert.equal(res.headers.get("content-length"), "4");
+    assert.equal(await res.text(), "2345");
   });
 
   it("returns 416 for unsatisfiable ranges", async () => {

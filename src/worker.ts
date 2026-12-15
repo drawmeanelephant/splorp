@@ -438,7 +438,7 @@ export async function serveRawAsset(request: Request, assets: AssetsLike): Promi
   const headers = safeAssetHeaders(assetRes.headers);
   headers.set("content-range", `bytes ${parsed.start}-${parsed.end}/${size}`);
   headers.set("content-length", String(parsed.end - parsed.start + 1));
-  const body = sliceByteStream(assetRes.body as ReadableStream<Uint8Array>, parsed.start, parsed.end);
+  const body = sliceByteStream(assetRes.body as ReadableStream<Uint8Array>, parsed, size);
   return new Response(body, { status: 206, headers });
 }
 

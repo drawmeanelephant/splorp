@@ -96,6 +96,7 @@ To disable comments entirely, remove the `d1_databases` block from `wrangler.jso
 
 - **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
 - `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota, as do the `GET /api/comments` calls each commentable page makes on load. Pages, thumbnails and other assets are served statically for free. 100k invocations/day is generous for a personal gallery, but on a high-traffic site you can disable comments (`comments.enabled: false` in `splorp.config.json`) to drop the per-pageview API calls.
+- Deploy `_raw/` and `_assets/sizes.json` from the same build. Without an asset `Content-Length`, the Worker uses the manifest for range headers and `416` responses. It checks for EOF only when a range reaches the declared last byte. Shorter ranges stop early, so size errors in the unread tail can go unnoticed. If the Worker detects a mismatch, it aborts the body. The client may already have received the `206` headers.
 - Video files committed to git get slow fast past a few hundred MB — if you outgrow that, host oversized media externally (R2 has 10 GB free) and link to it from a `.index.txt` or text file. Symlinks escaping `content/` are intentionally skipped by the build, so external media can't be symlinked in.
 
 ## Configuration
