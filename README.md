@@ -27,6 +27,11 @@ Dotfile conventions (same spirit as the 2001 original, extended slightly):
 | `.<imagename>.txt` | image title (line 1) + caption shown in viewer |
 | `.nodircomments` | empty file; disables comments for that directory listing |
 
+Directories without a `.dir.*` image get a deterministic generated tile based
+on their repository-relative path. The artwork uses the configured theme and
+is cached like thumbnails. See [assets/identity](assets/identity) for the
+identity kit and provenance.
+
 Files and directories starting with `.` are never served. Symlinks escaping `content/` are skipped.
 
 **Treat `content/` as a public export.** Supported files are copied verbatim and offered as downloads, including archives, code, SQL, configuration, and any embedded photo metadata. Review files before committing them. Player codec support depends on the browser.

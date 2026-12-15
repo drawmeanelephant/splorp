@@ -46,9 +46,11 @@ issue.
 ## Architecture rules
 
 - Keep the split: `files.ts` scans, `build.ts` writes, `templates.ts` renders,
-  `worker.ts` handles requests. Request handlers must stay dependency-free and
-  runnable on Workers (no `node:*` imports in `worker.ts`, `range.ts`, or
-  `templates.ts`).
+  `worker.ts` handles requests. `identity.ts` owns brand/icon markup and
+  `dirart.ts` generates deterministic directory tiles. Request handlers must
+  stay dependency-free and runnable on Workers (no `node:*` imports in
+  `worker.ts`, `range.ts`, `templates.ts`, or `identity.ts`). `dirart.ts` is
+  build-only and may use Node/Bun APIs.
 - Parse untrusted input at the boundary and keep internal functions typed.
   Comment targets are opaque database keys; membership in
   `dist/_assets/targets.json` is the authorisation check.
@@ -60,6 +62,11 @@ issue.
 - Preserve symlink containment (`realpath` checks in `files.ts`) and the
   `outDir` overlap guard in `build.ts`. Both have regression tests; do not
   remove a test to make a refactor pass.
+- `content/` may not contain directories named `index.html`, `_dir.svg`, or
+  `_dir.webp`; those names collide with generated output at any depth.
+- Identity assets live in `assets/identity/` and are copied to
+  `/_assets/identity/`. Keep them theme-aware when inlined; external SVG used
+  as an image cannot inherit the page's colors.
 
 ## Comments and D1
 
