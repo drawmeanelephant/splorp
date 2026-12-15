@@ -3,6 +3,10 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
+  "description": "Static directory-convention media gallery for Cloudflare Workers, with optional D1 comments.",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "build": "node src/build.ts",
     "preview": "node src/build.ts && node src/preview.ts",

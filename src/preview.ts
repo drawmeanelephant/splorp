@@ -28,6 +28,13 @@ const MIME_TYPES: Record<string, string> = {
 const config = await loadConfig(process.cwd());
 const outDir = path.resolve(process.cwd(), config.outDir);
 const port = Number(process.env.PORT || "8787");
+const hostname = process.env.HOST || "127.0.0.1";
+
+const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+  "x-frame-options": "DENY",
+};
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://localhost:${port}`);
@@ -41,7 +48,10 @@ const server = createServer(async (req, res) => {
       body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
     });
     const webRes = await handleCommentsRequest(webReq, {});
-    res.writeHead(webRes.status, Object.fromEntries(webRes.headers.entries()));
+    res.writeHead(webRes.status, {
+      ...SECURITY_HEADERS,
+      ...Object.fromEntries(webRes.headers.entries()),
+    });
     res.end(Buffer.from(await webRes.arrayBuffer()));
     return;
   }
@@ -77,6 +87,7 @@ const server = createServer(async (req, res) => {
       const parsed = parseRangeHeader(rangeHeader, data.length);
       if (parsed.kind === "unsatisfiable") {
         res.writeHead(416, {
+          ...SECURITY_HEADERS,
           "content-range": `bytes */${data.length}`,
           "accept-ranges": "bytes",
         });
@@ -85,6 +96,7 @@ const server = createServer(async (req, res) => {
       }
       if (parsed.kind === "range") {
         res.writeHead(206, {
+          ...SECURITY_HEADERS,
           "content-type": contentType,
           "content-range": `bytes ${parsed.start}-${parsed.end}/${data.length}`,
           "content-length": parsed.end - parsed.start + 1,
@@ -95,15 +107,15 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    res.writeHead(200, { "content-type": contentType, "accept-ranges": "bytes" });
+    res.writeHead(200, { ...SECURITY_HEADERS, "content-type": contentType, "accept-ranges": "bytes" });
     res.end(data);
   } catch {
     const notFound = await readFile(path.join(outDir, "404.html")).catch(() => Buffer.from("Not Found"));
-    res.writeHead(404, { "content-type": "text/html; charset=utf-8" });
+    res.writeHead(404, { ...SECURITY_HEADERS, "content-type": "text/html; charset=utf-8" });
     res.end(notFound);
   }
 });
 
-server.listen(port, () => {
-  console.log(`Splorp preview listening at http://localhost:${port} (serving ${config.outDir}/)`);
+server.listen(port, hostname, () => {
+  console.log(`Splorp preview listening at http://${hostname}:${port} (serving ${config.outDir}/)`);
 });

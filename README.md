@@ -29,6 +29,8 @@ Dotfile conventions (same spirit as the 2001 original, extended slightly):
 
 Files and directories starting with `.` are never served. Symlinks escaping `content/` are skipped.
 
+**Treat `content/` as a public export.** Supported files are copied verbatim and offered as downloads, including archives, code, SQL, configuration, and any embedded photo metadata. Review files before committing them. Player codec support depends on the browser.
+
 ## Local development
 
 Requires Node.js ≥ 22.18 (native TypeScript type stripping; see `.nvmrc`) or Bun.
@@ -39,7 +41,7 @@ npm run build      # scans content/ -> dist/ (thumbnails cached in .splorp-cache
 npm run preview    # build + serve dist/ at http://localhost:8787
 ```
 
-`npm run preview` uses a small dependency-free Node server ([src/preview.ts](src/preview.ts)) with Range-request support, so you can verify video seeking locally.
+`npm run preview` uses a small dependency-free Node server ([src/preview.ts](src/preview.ts)) with Range-request support, so you can verify video seeking locally. It binds to `127.0.0.1` by default; set `HOST=0.0.0.0` only when you intentionally want the preview reachable from your network.
 
 You can also use `npm run dev` (wrangler dev, closer to production semantics including the D1 binding) — note wrangler requires real Node.js and does not work under Bun. Before the first dev session, apply the schema to the local database (once per machine):
 

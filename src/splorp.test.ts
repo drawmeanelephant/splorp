@@ -240,6 +240,9 @@ describe("serveRawAsset", () => {
     const res = await serveRawAsset(req(), rawAssets("0123456789"));
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("accept-ranges"), "bytes");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("referrer-policy"), "same-origin");
     assert.equal(await res.text(), "0123456789");
   });
 
@@ -342,7 +345,11 @@ describe("serveRawAsset", () => {
 });
 
 describe("worker comments API", () => {
-  async function setupComments(t: TestContext, targets = ["album/01.png"]) {
+  async function setupComments(
+    t: TestContext,
+    targets = ["album/01.png"],
+    assets: AssetsLike = fakeAssetsWithManifest(targets),
+  ) {
     const sqlite = new DatabaseSync(":memory:");
     t.after(() => sqlite.close());
     const migrations = new URL("../migrations/", import.meta.url);
@@ -367,7 +374,6 @@ describe("worker comments API", () => {
         };
       },
     };
-    const assets = fakeAssetsWithManifest(targets);
     const post = (body: string, ip = "198.51.100.7", target = targets[0]) =>
       handleCommentsRequest(
         new Request("https://example.com/api/comments", {
@@ -412,6 +418,15 @@ describe("worker comments API", () => {
     const res = await handleCommentsRequest(new Request("https://example.com/api/comments?target=.index"), {});
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { enabled: false, comments: [] });
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("referrer-policy"), "same-origin");
+  });
+
+  it("advertises allowed methods on 405", async () => {
+    const res = await handleCommentsRequest(new Request("https://example.com/api/comments", { method: "DELETE" }), {});
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get("allow"), "GET, POST");
   });
 
   it("posts, lists, deduplicates, and rate-limits comments", async (t) => {
@@ -531,6 +546,49 @@ describe("worker comments API", () => {
       thrown = err;
     }
     assert.ok(thrown instanceof Error && String(thrown).includes("targets manifest unavailable"));
+  });
+
+  it("caches target manifest lookups per asset binding", async (t) => {
+    const fetches = new Map<string, number>();
+    const assets: AssetsLike = {
+      async fetch(request) {
+        const pathname = new URL(request.url).pathname;
+        fetches.set(pathname, (fetches.get(pathname) ?? 0) + 1);
+        const payload = pathname === "/_assets/targets.json" ? ["album/01.png"] : { enabled: true };
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    };
+    const { post } = await setupComments(t, ["album/01.png"], assets);
+    assert.equal((await post("one", "198.51.100.1")).status, 201);
+    assert.equal((await post("two", "198.51.101.1")).status, 201);
+    assert.equal((await post("three", "198.51.102.1")).status, 201);
+    assert.equal(fetches.get("/_assets/targets.json"), 1);
+    assert.equal(fetches.get("/_assets/comments.json"), 1);
+  });
+
+  it("fails closed when Turnstile verification times out", async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = (async () => {
+      throw new DOMException("timed out", "TimeoutError");
+    }) as typeof fetch;
+
+    const { db } = await setupComments(t);
+    const res = await handleCommentsRequest(
+      new Request("https://example.com/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.7" },
+        body: JSON.stringify({ target: "album/01.png", body: "hi", turnstileToken: "token" }),
+      }),
+      { COMMENTS_DB: db, ASSETS: fakeAssetsWithManifest(["album/01.png"]), TURNSTILE_SECRET_KEY: "secret" },
+    );
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { error: "Verification failed. Please retry." });
   });
 });
 

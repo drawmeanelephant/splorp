@@ -28,6 +28,24 @@ const MAX_JSON_BYTES = 4096;
 const MAX_CONSECUTIVE_PER_IP = 3;
 const MAX_COMMENTS_PER_HOUR = 12;
 const TARGETS_MANIFEST_PATH = "/_assets/targets.json";
+const COMMENTS_CONFIG_PATH = "/_assets/comments.json";
+const SIZES_MANIFEST_PATH = "/_assets/sizes.json";
+const ASSET_CACHE_TTL_MS = 60_000;
+const TURNSTILE_TIMEOUT_MS = 5_000;
+
+const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+  "x-frame-options": "DENY",
+} as const;
+
+function withSecurityHeaders(init?: HeadersInit): Headers {
+  const headers = new Headers(init);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(name)) headers.set(name, value);
+  }
+  return headers;
+}
 
 export function expandIpv6(ip: string): string[] | null {
   let input = ip.trim().toLowerCase();
@@ -134,22 +152,56 @@ async function verifyTurnstile(secret: string, token: string, ip: string): Promi
   form.set("response", token);
   if (ip) form.set("remoteip", ip);
 
-  const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-    method: "POST",
-    body: form,
-  });
-  if (!res.ok) return false;
-  const data = (await res.json()) as { success?: boolean };
-  return data.success === true;
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(TURNSTILE_TIMEOUT_MS),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { success?: boolean };
+    return data.success === true;
+  } catch {
+    // Timeouts and network failures fail closed without a Worker 500.
+    return false;
+  }
+}
+
+interface TtlCache<T> {
+  value: T;
+  expiresAt: number;
+}
+
+function freshValue<T>(entry: TtlCache<T> | undefined): { value: T } | undefined {
+  return entry && entry.expiresAt > Date.now() ? { value: entry.value } : undefined;
+}
+
+const commentTargetsCache = new WeakMap<AssetsLike, TtlCache<Promise<Set<string>>>>();
+
+async function commentTargets(assets: AssetsLike): Promise<Set<string>> {
+  const cached = freshValue(commentTargetsCache.get(assets));
+  if (cached) return cached.value;
+
+  const pending = assets
+    .fetch(new Request(`https://assets.local${TARGETS_MANIFEST_PATH}`))
+    .then(async (res) => {
+      if (!res.ok) {
+        throw new Error(`targets manifest unavailable (status ${res.status})`);
+      }
+      const targets: unknown = await res.json();
+      return new Set(Array.isArray(targets) ? targets.filter((t): t is string => typeof t === "string") : []);
+    })
+    .catch((err: unknown) => {
+      commentTargetsCache.delete(assets);
+      throw err;
+    });
+
+  commentTargetsCache.set(assets, { value: pending, expiresAt: Date.now() + ASSET_CACHE_TTL_MS });
+  return pending;
 }
 
 async function isValidCommentTarget(target: string, assets: AssetsLike): Promise<boolean> {
-  const res = await assets.fetch(new Request(`https://assets.local${TARGETS_MANIFEST_PATH}`));
-  if (!res.ok) {
-    throw new Error(`targets manifest unavailable (status ${res.status})`);
-  }
-  const targets: unknown = await res.json();
-  return Array.isArray(targets) && targets.includes(target);
+  return (await commentTargets(assets)).has(target);
 }
 
 async function readBodyWithLimit(request: Request, limit: number): Promise<string | null> {
@@ -180,14 +232,11 @@ async function readBodyWithLimit(request: Request, limit: number): Promise<strin
   return new TextDecoder().decode(merged);
 }
 
-function jsonResponse(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    },
-  });
+function jsonResponse(payload: unknown, status = 200, extraHeaders?: HeadersInit): Response {
+  const headers = withSecurityHeaders(extraHeaders);
+  headers.set("content-type", "application/json; charset=utf-8");
+  headers.set("cache-control", "no-store");
+  return new Response(JSON.stringify(payload), { status, headers });
 }
 
 const DUPLICATE_COMMENT_SQL = `SELECT 1 FROM (
@@ -322,13 +371,13 @@ export async function handleCommentsRequest(
     return jsonResponse({ error: "Please wait before posting more comments here." }, 429);
   }
 
-  return jsonResponse({ error: "Method not allowed." }, 405);
+  return jsonResponse({ error: "Method not allowed." }, 405, { allow: "GET, POST" });
 }
 
 const ACTIVE_CONTENT_TYPES = ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"];
 
 function safeAssetHeaders(assetHeaders: Headers): Headers {
-  const headers = new Headers(assetHeaders);
+  const headers = withSecurityHeaders(assetHeaders);
   headers.set("accept-ranges", "bytes");
   const contentType = (assetHeaders.get("content-type") || "").toLowerCase();
   if (ACTIVE_CONTENT_TYPES.some((t) => contentType.startsWith(t))) {
@@ -341,36 +390,44 @@ function safeAssetHeaders(assetHeaders: Headers): Headers {
   return headers;
 }
 
-const commentsEnabledCache = new WeakMap<AssetsLike, Promise<boolean>>();
+const commentsEnabledCache = new WeakMap<AssetsLike, TtlCache<Promise<boolean>>>();
 
 function commentsEnabled(assets: AssetsLike): Promise<boolean> {
-  let cached = commentsEnabledCache.get(assets);
-  if (!cached) {
-    cached = assets
-      .fetch(new Request("https://assets.local/_assets/comments.json"))
-      .then(async (res) => {
-        if (!res.ok) return true;
-        const data = (await res.json()) as { enabled?: boolean };
-        return data.enabled !== false;
-      })
-      .catch(() => true);
-    commentsEnabledCache.set(assets, cached);
-  }
-  return cached;
+  const cached = freshValue(commentsEnabledCache.get(assets));
+  if (cached) return cached.value;
+
+  const pending = assets
+    .fetch(new Request(`https://assets.local${COMMENTS_CONFIG_PATH}`))
+    .then(async (res) => {
+      if (!res.ok) return true;
+      const data = (await res.json()) as { enabled?: boolean };
+      return data.enabled !== false;
+    })
+    .catch(() => {
+      commentsEnabledCache.delete(assets);
+      return true;
+    });
+
+  commentsEnabledCache.set(assets, { value: pending, expiresAt: Date.now() + ASSET_CACHE_TTL_MS });
+  return pending;
 }
 
-const sizesCache = new WeakMap<AssetsLike, Promise<Record<string, number>>>();
+const sizesCache = new WeakMap<AssetsLike, TtlCache<Promise<Record<string, number>>>>();
 
 function assetSizes(assets: AssetsLike): Promise<Record<string, number>> {
-  let cached = sizesCache.get(assets);
-  if (!cached) {
-    cached = assets
-      .fetch(new Request("https://assets.local/_assets/sizes.json"))
-      .then((res) => (res.ok ? (res.json() as Promise<Record<string, number>>) : {}))
-      .catch(() => ({}));
-    sizesCache.set(assets, cached);
-  }
-  return cached;
+  const cached = freshValue(sizesCache.get(assets));
+  if (cached) return cached.value;
+
+  const pending = assets
+    .fetch(new Request(`https://assets.local${SIZES_MANIFEST_PATH}`))
+    .then((res) => (res.ok ? (res.json() as Promise<Record<string, number>>) : {}))
+    .catch(() => {
+      sizesCache.delete(assets);
+      return {};
+    });
+
+  sizesCache.set(assets, { value: pending, expiresAt: Date.now() + ASSET_CACHE_TTL_MS });
+  return pending;
 }
 
 export async function serveRawAsset(request: Request, assets: AssetsLike): Promise<Response> {
@@ -422,10 +479,10 @@ export async function serveRawAsset(request: Request, assets: AssetsLike): Promi
   if (parsed.kind === "unsatisfiable") {
     return new Response("Range Not Satisfiable", {
       status: 416,
-      headers: {
+      headers: withSecurityHeaders({
         "content-range": `bytes */${size}`,
         "accept-ranges": "bytes",
-      },
+      }),
     });
   }
 
@@ -454,7 +511,7 @@ export default {
         return await serveRawAsset(request, env.ASSETS);
       } catch (err) {
         console.error(JSON.stringify({ event: "raw_asset_error", message: String(err) }));
-        return new Response("Internal server error", { status: 500 });
+        return new Response("Internal server error", { status: 500, headers: withSecurityHeaders() });
       }
     }
 
