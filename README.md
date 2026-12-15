@@ -61,6 +61,8 @@ npm run cf-typegen # regenerate worker-configuration.d.ts after editing wrangler
 
 Static asset requests are **free and unlimited**; Worker invocations are free up to 100k/day; D1 is free within generous daily limits. No credit card required for any of it.
 
+Before the first deploy, [plan the production checks](PRODUCTION.md) so you can verify whether Wrangler creates the D1 database.
+
 ### Option A — GitHub integration (push-to-deploy)
 
 1. Push this repo to GitHub with your own media in `content/` and your settings in `splorp.config.json`.
