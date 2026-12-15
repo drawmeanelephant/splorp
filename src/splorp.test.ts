@@ -228,7 +228,7 @@ describe("serveRawAsset", () => {
   it("forces octet-stream when the asset server declares no content type", async () => {
     const untyped: AssetsLike = {
       async fetch() {
-        return new Response("binary-ish", { status: 200 });
+        return chunked("binary-ish");
       },
     };
     const res = await serveRawAsset(req(undefined, "/_raw/blob.bin"), untyped);
