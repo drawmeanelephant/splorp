@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, open, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { describe, it, type TestContext } from "node:test";
 import sharp from "sharp";
 import { buildSite } from "./build.ts";
 import { parseRangeHeader } from "./range.ts";
@@ -341,74 +342,42 @@ describe("serveRawAsset", () => {
 });
 
 describe("worker comments API", () => {
-  function createMockDb(): CommentsDbLike {
-    const rows: Array<{
-      id: number;
-      target: string;
-      author_ip_hash: string;
-      masked_ip: string;
-      body: string;
-      created_at: string;
-    }> = [];
-    let seq = 1;
+  async function setupComments(t: TestContext, targets = ["album/01.png"]) {
+    const sqlite = new DatabaseSync(":memory:");
+    t.after(() => sqlite.close());
+    const migrations = new URL("../migrations/", import.meta.url);
+    for (const file of (await readdir(migrations)).sort()) {
+      if (file.endsWith(".sql")) sqlite.exec(await readFile(new URL(file, migrations), "utf8"));
+    }
 
-    return {
+    const db: CommentsDbLike = {
       prepare(query: string) {
+        const statement = sqlite.prepare(query);
         return {
-          bind(...values: unknown[]) {
+          bind(...values: SQLInputValue[]) {
             return {
               async all<T>() {
-                if (query.includes("ORDER BY id DESC")) {
-                  const target = String(values[0]);
-                  const results = rows
-                    .filter((r) => r.target === target)
-                    .slice(-200)
-                    .reverse()
-                    .map((r) => ({ id: r.id, maskedIp: r.masked_ip, body: r.body, createdAt: r.created_at }));
-                  return { results: results as T[] };
-                }
-                throw new Error(`Unexpected query: ${query}`);
+                return { results: statement.all(...values) as T[] };
               },
               async first<T>() {
-                if (query.startsWith("INSERT INTO comments")) {
-                  // bind order: target, ipHash, maskedIp, body, target, ipHash, body, target, ipHash
-                  const [target, ipHash, maskedIp, body] = values.map(String);
-                  const recent3 = rows.filter((r) => r.target === target).slice(-3).reverse();
-                  const dupe = recent3.some((r) => r.author_ip_hash === ipHash && r.body === body);
-                  const sameIpCount = recent3.filter((r) => r.author_ip_hash === ipHash).length;
-                  if (dupe || sameIpCount >= 3) return null;
-                  const row = {
-                    id: seq++,
-                    target,
-                    author_ip_hash: ipHash,
-                    masked_ip: maskedIp,
-                    body,
-                    created_at: "2026-12-09T00:00:00Z",
-                  };
-                  rows.push(row);
-                  return {
-                    id: row.id,
-                    maskedIp: row.masked_ip,
-                    body: row.body,
-                    createdAt: row.created_at,
-                  } as T;
-                }
-                if (query.includes("AS dupes")) {
-                  // bind order: target, ipHash, body, target, ipHash
-                  const [target, ipHash, body] = values.map(String);
-                  const recent3 = rows.filter((r) => r.target === target).slice(-3).reverse();
-                  return {
-                    dupes: recent3.filter((r) => r.author_ip_hash === ipHash && r.body === body).length,
-                    recent: recent3.filter((r) => r.author_ip_hash === ipHash).length,
-                  } as T;
-                }
-                throw new Error(`Unexpected query: ${query}`);
+                return (statement.get(...values) ?? null) as T | null;
               },
             };
           },
         };
       },
     };
+    const assets = fakeAssetsWithManifest(targets);
+    const post = (body: string, ip = "198.51.100.7", target = targets[0]) =>
+      handleCommentsRequest(
+        new Request("https://example.com/api/comments", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cf-connecting-ip": ip },
+          body: JSON.stringify({ target, body }),
+        }),
+        { COMMENTS_DB: db, ASSETS: assets },
+      );
+    return { db, sqlite, post };
   }
 
   it("masks IPv4 and IPv6 addresses and validates targets/bodies", () => {
@@ -445,18 +414,8 @@ describe("worker comments API", () => {
     assert.deepEqual(await res.json(), { enabled: false, comments: [] });
   });
 
-  it("posts, lists, deduplicates, and rate-limits comments", async () => {
-    const db = createMockDb();
-    const assets = fakeAssetsWithManifest(["album/01.png"]);
-    const post = (body: string, ip = "198.51.100.7", target = "album/01.png") =>
-      handleCommentsRequest(
-        new Request("https://example.com/api/comments", {
-          method: "POST",
-          headers: { "content-type": "application/json", "cf-connecting-ip": ip },
-          body: JSON.stringify({ target, body }),
-        }),
-        { COMMENTS_DB: db, ASSETS: assets },
-      );
+  it("posts, lists, deduplicates, and rate-limits comments", async (t) => {
+    const { db, post } = await setupComments(t);
 
     const r1 = await post("Nice shot!");
     assert.equal(r1.status, 201);
@@ -481,18 +440,30 @@ describe("worker comments API", () => {
     assert.equal(listData.comments.length, 4);
   });
 
-  it("rate-limits IPv6 rotation within a /48 as one identity", async () => {
-    const db = createMockDb();
-    const assets = fakeAssetsWithManifest(["album/01.png"]);
-    const postV6 = (body: string, ip: string) =>
-      handleCommentsRequest(
-        new Request("https://example.com/api/comments", {
-          method: "POST",
-          headers: { "content-type": "application/json", "cf-connecting-ip": ip },
-          body: JSON.stringify({ target: "album/01.png", body }),
-        }),
-        { COMMENTS_DB: db, ASSETS: assets },
-      );
+  it("allows 12 accepted comments per network across the gallery in a rolling hour", async (t) => {
+    const files = ["a.png", "b.png", "c.png", "d.png"];
+    const { post, sqlite } = await setupComments(t, [".index", ...files]);
+    const ip = "198.51.100.7";
+    for (const target of files) {
+      assert.equal((await post("one", ip, target)).status, 201);
+      assert.equal((await post("one", ip, target)).status, 409);
+      assert.equal((await post("two", ip, target)).status, 201);
+      assert.equal((await post("three", ip, target)).status, 201);
+      assert.equal((await post("four", ip, target)).status, 429);
+    }
+
+    sqlite.exec("UPDATE comments SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-59 minutes') WHERE id = 1");
+    assert.equal((await post("another", "198.51.100.99", ".index")).status, 429);
+    assert.equal((await post("three", ip, "d.png")).status, 409);
+    assert.equal((await post("another", "203.0.113.9", ".index")).status, 201);
+
+    sqlite.exec("UPDATE comments SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour') WHERE id = 1");
+    assert.equal((await post("another", ip, ".index")).status, 201);
+    assert.equal((await post("one more", ip, ".index")).status, 429);
+  });
+
+  it("rate-limits IPv6 rotation within a /48 as one identity", async (t) => {
+    const { post: postV6 } = await setupComments(t);
 
     // three distinct posts from rotating addresses inside one /64 all share the budget
     assert.equal((await postV6("one", "2001:db8:dead:beef::1")).status, 201);
@@ -503,8 +474,8 @@ describe("worker comments API", () => {
     assert.equal((await postV6("five", "2001:db8:beaf::1")).status, 201);
   });
 
-  it("rejects non-JSON content types and oversized bodies", async () => {
-    const db = createMockDb();
+  it("rejects non-JSON content types and oversized bodies", async (t) => {
+    const { db } = await setupComments(t);
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const formPost = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -527,8 +498,8 @@ describe("worker comments API", () => {
     assert.equal(bigPost.status, 413);
   });
 
-  it("rejects comments to targets not in the build manifest", async () => {
-    const db = createMockDb();
+  it("rejects comments to targets not in the build manifest", async (t) => {
+    const { db } = await setupComments(t);
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const res = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -543,8 +514,8 @@ describe("worker comments API", () => {
     assert.equal(data.error, "Unknown comment target.");
   });
 
-  it("throws when the targets manifest is unavailable (worker catches it as a 500)", async () => {
-    const db = createMockDb();
+  it("throws when the targets manifest is unavailable (worker catches it as a 500)", async (t) => {
+    const { db } = await setupComments(t);
     const assets = fakeAssetsWithManifest(null);
     const request = new Request("https://example.com/api/comments", {
       method: "POST",

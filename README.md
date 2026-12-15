@@ -75,7 +75,7 @@ npx wrangler login
 npm run deploy     # builds, then wrangler deploys to <name>.workers.dev
 ```
 
-### One-time D1 schema setup (both options)
+### D1 setup and upgrades (both options)
 
 The first deploy auto-provisions the `splorp-comments` D1 database, but the schema is **not** applied automatically — until it is, `/api/comments` returns 500. Run once after the first deploy (requires `npx wrangler login` locally, even for Option A):
 
@@ -83,9 +83,11 @@ The first deploy auto-provisions the `splorp-comments` D1 database, but the sche
 npx wrangler d1 migrations apply splorp-comments --remote
 ```
 
+For an existing site, rerun the command before deploying this update. Migration `0002_comments_author_created_at.sql` adds an index for the hourly limit without changing existing comments. If you use `npm run dev`, rerun the command with `--local` instead of `--remote` for your local database.
+
 ### Comments
 
-Comments work out of the box once D1 is migrated — anonymous, IP-masked (IPv4 /24, IPv6 prefix), duplicate- and flood-limited, with every byte of output escaped client-side. To harden posting against bots, add free [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/):
+Comments are anonymous. The gallery masks IP addresses and escapes comment text in the browser. Each network (IPv4 /24 or IPv6 /48) can post up to 12 comments across the gallery in any rolling hour. Each file or directory also limits the same network to three consecutive comments and rejects duplicates among the last three. Rejected posts don't count toward the hourly limit. To harden posting against bots, add free [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/):
 
 1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `splorp.config.json` (`comments.turnstileSiteKey`), then rebuild **and deploy** (or push and let the GitHub integration deploy).
 2. Only then store the secret key: `npx wrangler secret put TURNSTILE_SECRET_KEY` — doing it before the widget is live makes every post fail verification.
