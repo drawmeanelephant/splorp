@@ -1,7 +1,7 @@
 import { access, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-export type FileKind = "image" | "audio" | "video" | "text" | "code" | "archive";
+export type FileKind = "image" | "audio" | "video" | "text" | "code" | "archive" | "pdf" | "font";
 
 export interface DotText {
   title: string;
@@ -32,7 +32,7 @@ export interface DirectoryNode {
   video: FileEntry[];
   texts: FileEntry[];
   code: FileEntry[];
-  archives: FileEntry[];
+  downloads: FileEntry[];
 }
 
 const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif"]);
@@ -74,12 +74,14 @@ const DIR_THUMB_CANDIDATES = [".dir.jpg", ".dir.jpeg", ".dir.png", ".dir.webp", 
 
 const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
-export function classifyFile(filename: string): FileKind | null {
+export function classifyFile(filename: string, release = false): FileKind | null {
   const lower = filename.toLowerCase();
   if (COMPOUND_ARCHIVE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
     return "archive";
   }
   const ext = path.extname(lower);
+  if (release && ext === ".pdf") return "pdf";
+  if (release && [".otf", ".ttf", ".woff2"].includes(ext)) return "font";
   if (IMAGE_EXTS.has(ext)) return "image";
   if (AUDIO_EXTS.has(ext)) return "audio";
   if (VIDEO_EXTS.has(ext)) return "video";
@@ -228,10 +230,12 @@ async function scanDirectory(
     video: [],
     texts: [],
     code: [],
-    archives: [],
+    downloads: [],
   };
 
   const entries = await readdir(absDir, { withFileTypes: true });
+  // Only a local, regular marker opts previously ignored formats into publication.
+  const release = entries.some((entry) => entry.name === ".release" && entry.isFile());
   entries.sort((a, b) => naturalCompare(a.name, b.name));
 
   for (const entry of entries) {
@@ -255,7 +259,7 @@ async function scanDirectory(
     }
 
     if (!entryStat.isFile()) continue;
-    const kind = classifyFile(entry.name);
+    const kind = classifyFile(entry.name, release);
     if (!kind) continue;
 
     const metaName = `.${entry.name}.txt`;
@@ -290,7 +294,9 @@ async function scanDirectory(
         node.code.push(fileEntry);
         break;
       case "archive":
-        node.archives.push(fileEntry);
+      case "font":
+      case "pdf":
+        node.downloads.push(fileEntry);
         break;
     }
   }

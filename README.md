@@ -31,6 +31,13 @@ Dotfile conventions (same spirit as the 2001 original, extended slightly):
 | `.dir.jpg` / `.dir.png` / `.dir.webp` / `.dir.gif` | thumbnail for the directory card in its parent |
 | `.<imagename>.txt` | image title (line 1) + caption shown in viewer |
 | `.nodircomments` | empty file; disables comments for that directory listing |
+| `.release` | empty file; publishes PDF documents and OTF, TTF and WOFF2 font downloads in this directory only |
+
+Add `.release` beside the files you want to distribute. Check the entire
+folder first: all non-hidden files with those extensions become public.
+Subdirectories need their own marker. PDF titles open the original in the
+browser, with a separate download link. Fonts are downloads, not site styles.
+Include the license required for each font, for example `OFL.txt`.
 
 Directories without a `.dir.*` image get a deterministic generated tile based
 on their repository-relative path. The artwork uses the configured theme and
