@@ -4,6 +4,8 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [{ "pattern": "splorp.filed.fyi", "custom_domain": true }],
   "upload_source_maps": true,
   "observability": {
     "enabled": true,
