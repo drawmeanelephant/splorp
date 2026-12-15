@@ -572,3 +572,57 @@ describe("comments enabled/disabled enforcement", () => {
     assert.deepEqual(await get.json(), { enabled: false, comments: [] });
   });
 });
+
+describe("round-2 correctness regressions", () => {
+  it("keeps real directories owning their realpath when symlink aliases are added", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-alias-"));
+    try {
+      const projectDir = path.join(tmp, "site");
+      const contentDir = path.join(projectDir, "content");
+      await mkdir(path.join(contentDir, "Photos"), { recursive: true });
+      await makePng(path.join(contentDir, "Photos", "01.png"), 100, 100, 1, 2, 3);
+      await symlink(path.join(contentDir, "Photos"), path.join(contentDir, "A-Link"));
+
+      const result = await buildSite(projectDir, { quiet: true });
+      assert.equal(result.images, 1, "image published exactly once");
+      const targets = JSON.parse(await readFile(path.join(projectDir, "dist", "_assets", "targets.json"), "utf8"));
+      assert.ok(targets.includes("Photos/01.png"), "real directory keeps ownership despite alphabetically-earlier alias");
+      assert.ok(!targets.includes("A-Link/01.png"));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects reserved directory names case-insensitively at any depth", async () => {
+    for (const dirName of ["INDEX.html", path.join("album", "index.html"), "_RAW"]) {
+      const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-resv-"));
+      try {
+        const projectDir = path.join(tmp, "site");
+        await mkdir(path.join(projectDir, "content", dirName), { recursive: true });
+        await assert.rejects(buildSite(projectDir, { quiet: true }), /reserved output name/, dirName);
+      } finally {
+        await rm(tmp, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("excludes carriage-return targets from comment support", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-cr-"));
+    try {
+      const projectDir = path.join(tmp, "site");
+      const contentDir = path.join(projectDir, "content");
+      await mkdir(contentDir, { recursive: true });
+      await makePng(path.join(contentDir, "carriage\rreturn.png"), 100, 100, 1, 2, 3);
+      await makePng(path.join(contentDir, "normal.png"), 100, 100, 4, 5, 6);
+
+      await buildSite(projectDir, { quiet: true });
+      const targets = JSON.parse(await readFile(path.join(projectDir, "dist", "_assets", "targets.json"), "utf8"));
+      assert.ok(targets.includes("normal.png"));
+      assert.ok(!targets.some((t: string) => t.includes("\r")), "CR target excluded from manifest");
+      const imgHtml = await readFile(path.join(projectDir, "dist", "_view", "carriage\rreturn.png.html"), "utf8");
+      assert.ok(!imgHtml.includes("data-comments-target"), "no comment section rendered for CR target");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});

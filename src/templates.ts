@@ -64,6 +64,9 @@ function renderBreadcrumbs(siteName: string, relPath: string, linkCurrent: boole
 
 function renderCommentsSection(config: BlorpConfig, targetKey: string): string {
   if (!config.comments.enabled) return "";
+  // HTML input preprocessing normalizes CR/CRLF to LF in attribute values,
+  // so a target containing CR could never round-trip back to the server.
+  if (targetKey.includes("\r")) return "";
   const turnstileAttr = config.comments.turnstileSiteKey
     ? ` data-turnstile-sitekey="${escapeHtml(config.comments.turnstileSiteKey)}"`
     : "";

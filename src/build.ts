@@ -102,16 +102,23 @@ export async function buildSite(
 
   const tree = await scanTree(contentRoot);
 
-  // Content whose output paths would collide with generated files must fail
-  // fast with a clear error instead of crashing mid-build with EISDIR/EEXIST.
+  // Content directories whose output paths would collide with generated
+  // files must fail fast with a clear error instead of crashing mid-build
+  // with EISDIR/EEXIST. Comparisons are case-insensitive because the build
+  // may run on case-insensitive filesystems (macOS APFS, Windows).
   const RESERVED_TOP_LEVEL = new Set(["_raw", "_view", "_thumbs", "_assets", "_headers", "_redirects", "404.html", "index.html"]);
-  const topLevelNames = [
-    ...tree.subdirs.filter((d) => !d.relPath.includes("/")).map((d) => d.relPath),
-    ...tree.images.filter((f) => !f.relPath.includes("/")).map((f) => f.name),
-    ...[...tree.audio, ...tree.video, ...tree.texts, ...tree.code, ...tree.archives]
-      .filter((f) => !f.relPath.includes("/"))
-      .map((f) => f.name),
-  ];
+  const checkDirNames = (d: typeof tree): string | null => {
+    for (const sub of d.subdirs) {
+      const lower = sub.name.toLowerCase();
+      // Every generated directory gets its own index.html, so a directory
+      // NAMED index.html collides with its parent's generated index at any depth.
+      if (lower === "index.html") return sub.relPath;
+      if (!sub.relPath.includes("/") && RESERVED_TOP_LEVEL.has(lower)) return sub.relPath;
+      const hit = checkDirNames(sub);
+      if (hit) return hit;
+    }
+    return null;
+  };
   // Derived outputs append suffixes (".html" viewer pages, ".webp" thumbnails),
   // so source names must leave 5 bytes of headroom under the 255-byte limit.
   const checkNameLengths = (d: typeof tree): string | null => {
@@ -131,10 +138,10 @@ export async function buildSite(
     );
   }
 
-  const collision = topLevelNames.find((n) => RESERVED_TOP_LEVEL.has(n));
+  const collision = checkDirNames(tree);
   if (collision) {
     throw new Error(
-      `Content item "${collision}" collides with a reserved output name (${[...RESERVED_TOP_LEVEL].join(", ")}). Rename it or nest it inside a subdirectory.`,
+      `Content directory "${collision}" collides with a reserved output name (${[...RESERVED_TOP_LEVEL].join(", ")}) — comparison is case-insensitive. Rename it.`,
     );
   }
 
@@ -240,8 +247,9 @@ export async function buildSite(
 
   await processDirectory(tree);
 
-  commentTargets.sort();
-  await writeFile(path.join(outDir, "_assets", "targets.json"), JSON.stringify(commentTargets), "utf8");
+  const usableTargets = commentTargets.filter((t) => !t.includes("\r"));
+  usableTargets.sort();
+  await writeFile(path.join(outDir, "_assets", "targets.json"), JSON.stringify(usableTargets), "utf8");
   await writeFile(path.join(outDir, "_assets", "sizes.json"), JSON.stringify(assetSizes), "utf8");
   await writeFile(
     path.join(outDir, "_assets", "comments.json"),

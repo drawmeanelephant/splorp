@@ -1,4 +1,4 @@
-import { access, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 export type FileKind = "image" | "audio" | "video" | "text" | "code" | "archive";
@@ -152,9 +152,37 @@ async function isInsideRoot(targetPath: string, realRoot: string): Promise<boole
   }
 }
 
+interface DeferredSymlink {
+  entryAbs: string;
+  entryRel: string;
+  entryReal: string;
+  parentNode: DirectoryNode;
+}
+
 export async function scanTree(contentRoot: string): Promise<DirectoryNode> {
   const realRoot = await realpath(contentRoot);
-  return scanDirectory(realRoot, "", realRoot, new Set([realRoot]));
+  const visited = new Set([realRoot]);
+  const deferred: DeferredSymlink[] = [];
+  const root = await scanDirectory(realRoot, "", realRoot, visited, deferred);
+
+  // Symlinked directories are scanned only after every real directory has
+  // claimed its realpath, so adding an alias can never steal a real
+  // directory's place in the gallery. Among pure aliases, scan order wins.
+  for (let i = 0; i < deferred.length; i++) {
+    const item = deferred[i];
+    if (visited.has(item.entryReal)) continue;
+    visited.add(item.entryReal);
+    item.parentNode.subdirs.push(
+      await scanDirectory(item.entryAbs, item.entryRel, realRoot, visited, deferred),
+    );
+  }
+
+  const sortSubdirs = (node: DirectoryNode): void => {
+    node.subdirs.sort((a, b) => naturalCompare(a.name, b.name));
+    for (const sub of node.subdirs) sortSubdirs(sub);
+  };
+  sortSubdirs(root);
+  return root;
 }
 
 async function scanDirectory(
@@ -162,6 +190,7 @@ async function scanDirectory(
   relPath: string,
   realRoot: string,
   visited: Set<string>,
+  deferred: DeferredSymlink[],
 ): Promise<DirectoryNode> {
   const indexText = await readDotText(path.join(absDir, ".index.txt"), realRoot);
 
@@ -215,9 +244,13 @@ async function scanDirectory(
     const entryRel = relPath ? `${relPath}/${entry.name}` : entry.name;
 
     if (entryStat.isDirectory()) {
+      if ((await lstat(entryAbs)).isSymbolicLink()) {
+        deferred.push({ entryAbs, entryRel, entryReal, parentNode: node });
+        continue;
+      }
       if (visited.has(entryReal)) continue;
       visited.add(entryReal);
-      node.subdirs.push(await scanDirectory(entryAbs, entryRel, realRoot, visited));
+      node.subdirs.push(await scanDirectory(entryAbs, entryRel, realRoot, visited, deferred));
       continue;
     }
 
