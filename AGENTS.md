@@ -33,10 +33,11 @@ path just because a package's README assumes Node.
 Before finishing any change, run all three checks:
 `bun test`, `bun run typecheck`, and `bun run build`.
 
-CI also runs `bun audit --audit-level=high`. GitHub's dependency graph does not
-yet ingest `bun.lock`, so Dependabot alerts and dependency-review can miss
-transitive advisories. Treat `bun audit` as the required supply-chain check
-and fix or override the advisory; never add an ignore list to make it pass.
+CI also runs `bun audit --audit-level=high` on every PR and weekly on
+Mondays. GitHub's dependency graph does not yet ingest `bun.lock`, so
+Dependabot alerts and dependency-review can miss transitive advisories.
+Treat `bun audit` as the required supply-chain check and fix or override the
+advisory; never add an ignore list to make it pass.
 
 If `npm` on a machine is a Bun shim, `npm test` may fail because the script is
 named for Bun's runner. Use `bun` directly; this is a machine issue, not a repo
@@ -76,7 +77,10 @@ as a formality.
 
 - Never push to `main`. Create a branch, open a PR, and let CI run.
 - Agents do not merge PRs, dismiss reviews, bypass required checks, or
-  force-push. A human maintainer reviews and merges agent work.
+  force-push. A human maintainer reviews and merges agent work. This is a
+  process control while agents share the maintainer's credentials; it is not
+  an identity boundary. Enforceable approval would need a separate agent
+  identity.
 - Keep changes small and focused. Add tests for new behaviour and bug fixes.
 - `CODEOWNERS` designates maintainer review for workflows, deploy config,
   migrations, and agent instructions.

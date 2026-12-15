@@ -1,4 +1,4 @@
-# Every change needs the owner's review, including workflow and deploy config.
+# Route review requests to the owner for workflow, deploy, and policy changes.
 * @drawmeanelephant
 
 /.github/ @drawmeanelephant

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Static directory-convention media gallery for Cloudflare Workers, with optional D1 comments.",
   "engines": {
-    "node": ">=22.18"
+    "bun": ">=1.4.5"
   },
   "scripts": {
     "build": "bun src/build.ts",
