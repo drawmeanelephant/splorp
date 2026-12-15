@@ -157,7 +157,7 @@ export async function buildSite(
   // Derived outputs append suffixes (".html" viewer pages, ".webp" thumbnails),
   // so source names must leave 5 bytes of headroom under the 255-byte limit.
   const checkNameLengths = (d: typeof tree): string | null => {
-    for (const f of [...d.images, ...d.audio, ...d.video, ...d.texts, ...d.code, ...d.archives]) {
+    for (const f of [...d.images, ...d.audio, ...d.video, ...d.texts, ...d.code, ...d.downloads]) {
       if (Buffer.byteLength(f.name) > 250) return f.relPath;
     }
     for (const sub of d.subdirs) {
@@ -270,7 +270,7 @@ export async function buildSite(
       await writeFile(viewerOut, viewerHtml, "utf8");
     }
 
-    for (const file of [...dir.audio, ...dir.video, ...dir.archives]) {
+    for (const file of [...dir.audio, ...dir.video, ...dir.downloads]) {
       await copyEntry(file, outDir, assetSizes);
       summary.filesCopied++;
     }

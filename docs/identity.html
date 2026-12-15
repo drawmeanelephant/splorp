@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Splorpmark | Graphic Standards Manual, plate 01</title>
+<link rel="stylesheet" href="../assets/identity/tokens.css">
+<style>
+  @font-face {
+    font-family: Splorptype;
+    src: url("../assets/identity/fonts/Splorptype-Regular.woff2") format("woff2");
+    font-display: swap;
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: auto;
+    max-width: 86rem;
+    padding: 0 5vw 3rem;
+    background: var(--splorp-void);
+    color: var(--splorp-paper);
+    font: 1.1rem/1.55 "Avenir Next", "Segoe UI", sans-serif;
+  }
+  header, footer, .strip {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 0;
+    font: bold .8rem/1.5 var(--splorp-font);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+  }
+  header { border-bottom: 1px solid currentColor }
+  header img { display: block; width: 8rem }
+  h1, h2 { font: 400 clamp(1.65rem, 3.4vw, 3.2rem)/1.14 Splorptype, sans-serif; margin: 0 }
+  h1 { font-size: clamp(2rem, 8.6vw, 7.6rem); margin-block: .4em; color: var(--splorp-slime) }
+  .plate, .masters { display: grid; grid-template-columns: 1.2fr 1fr }
+  figure { margin: 0; min-width: 0; background: var(--splorp-grape) }
+  .drawing {
+    position: relative;
+    background-image: radial-gradient(var(--splorp-bruise) 1px, transparent 1px);
+    background-size: 14px 14px;
+    overflow: hidden;
+    container-type: inline-size;
+  }
+  .drawing svg { display: block; width: 100% }
+  .intruder {
+    display: none;
+    position: absolute;
+    top: 49%;
+    right: 3%;
+    transform: rotate(-12deg) scaleX(.72);
+    transform-origin: right;
+    color: white;
+    font: 900 11cqw/1 "Arial Narrow", sans-serif;
+    white-space: nowrap;
+    paint-order: stroke fill;
+    -webkit-text-stroke: .7cqw black;
+    filter: drop-shadow(0 0 .3cqw white) drop-shadow(0 0 .6cqw #ff3155);
+  }
+  figcaption { padding: 1rem 5%; font: .85rem/1.5 var(--splorp-font) }
+  label { cursor: pointer; display: inline-flex; align-items: center; gap: .6rem; min-height: 44px }
+  input { accent-color: var(--splorp-slime); width: 1.25rem; height: 1.25rem; margin: 0 }
+  figure:has(input:checked) .intruder { display: block }
+  .violation { display: none; color: #ffadcd }
+  figure:has(input:checked) .violation { display: block }
+  figure:has(input:checked) .pass { display: none }
+  article { background: #fff5db; color: #191813; padding: clamp(1.25rem, 4vw, 4rem) }
+  article p { max-width: 44ch }
+  article strong { color: #ab2911 }
+  aside { border-top: 2px solid; padding-top: 1rem; font-weight: 600 }
+  .strip { margin-top: 2rem; border-top: 1px solid; color: var(--splorp-slime) }
+  .masters { grid-template-columns: repeat(3, 1fr); gap: 2px; background: var(--splorp-muted) }
+  .masters a {
+    display: grid;
+    place-items: center;
+    padding: 2rem 1rem;
+    gap: 1.5rem;
+    background: var(--splorp-void);
+    color: inherit;
+  }
+  .masters a:nth-child(2) { background: var(--splorp-paper); color: var(--splorp-void) }
+  .masters a:last-child { background: var(--splorp-bruise) }
+  .masters img { width: min(44%, 9rem) }
+  a { color: var(--splorp-slime); text-underline-offset: .22em }
+  a:hover { text-decoration-thickness: 3px }
+  :focus-visible { outline: 3px solid #ff5995; outline-offset: 3px }
+  footer { border-top: 1px solid var(--splorp-bruise) }
+  @media (max-width: 48rem) {
+    .plate, .masters { grid-template-columns: 1fr }
+    .masters a { display: flex; padding: 1rem 1.5rem }
+    .masters img { width: 4rem }
+  }
+  @media print {
+    body { print-color-adjust: exact; font-size: 10pt; padding: 0 }
+    figure, article, .masters { break-inside: avoid }
+    label { display: none }
+  }
+</style>
+<header>
+  <img src="../assets/identity/marks/splorptype.svg" alt="Splorp">
+  <span>Graphic standards manual &nbsp; / &nbsp; 01</span>
+</header>
+<main>
+  <h1>The Splorpmark</h1>
+  <section class="plate" aria-label="Clear space">
+    <figure>
+      <div class="drawing">
+        <svg viewBox="0 0 170 148" role="img" aria-labelledby="diagram-title">
+          <title id="diagram-title">One large droplet diameter of clear space outside each edge of the original SVG</title>
+          <path fill="#00df20" opacity=".12" fill-rule="evenodd"
+                d="M23 16h124v116H23z M33 26h104v96H33z"/>
+          <g fill="none" stroke="#b5a6c0" stroke-width=".35">
+            <rect x="23" y="16" width="124" height="116"/>
+            <rect x="33" y="26" width="104" height="96" stroke-dasharray="2 1"/>
+          </g>
+          <image href="../assets/identity/marks/splorpmark.svg" x="33" y="26" width="104" height="96"/>
+          <g stroke="#00df20" stroke-width=".5" fill="none">
+            <circle cx="28" cy="74" r="5"/>
+            <circle cx="142" cy="74" r="5"/>
+            <circle cx="85" cy="21" r="5"/>
+            <circle cx="85" cy="127" r="5"/>
+            <path d="M111 31v-5m10 5v-5m-10 2.5h10"/>
+          </g>
+          <g fill="#efefef" font-family="monospace" font-size="5" text-anchor="middle">
+            <text x="85" y="11">1D</text><text x="85" y="141">1D</text>
+            <text x="15" y="76">1D</text><text x="155" y="76">1D</text>
+          </g>
+        </svg>
+        <span class="intruder" aria-hidden="true">ACT NOW!</span>
+      </div>
+      <figcaption>
+        <label><input type="checkbox"> Admit Arial Narrow</label>
+        <div aria-live="polite">
+          <span class="pass">PASS / Both droplets accounted for.</span>
+          <span class="violation">FAIL / Triple-stroked reverse type has entered the premises. Uncheck to evict.</span>
+        </div>
+      </figcaption>
+    </figure>
+    <article>
+      <h2>Give it room.</h2>
+      <p><strong>1D</strong> is the diameter of the larger floating droplet. Leave at least 1D outside each edge of the supplied SVG. Keep both droplets and the original padding intact.</p>
+      <p>The dashed line marks the file edge. Keep lettering, trim lines and other logos outside the solid line.</p>
+      <p>At 104 px wide, leave 10 px per side. At 52 px, leave 5 px. For other widths, multiply by 10/104 and round up.</p>
+      <aside>If someone just got up, give the chair a minute. The Splorpmark should never have to feel a stranger's residual booty warmth.</aside>
+    </article>
+  </section>
+  <section aria-labelledby="masters">
+    <div class="strip" id="masters">02 / Approved artwork <span>Download SVG &darr;</span></div>
+    <div class="masters">
+      <a download href="../assets/identity/marks/splorpmark.svg"><img src="../assets/identity/marks/splorpmark.svg" alt="">Full color</a>
+      <a download href="../assets/identity/marks/splorpmark-mono.svg"><img src="../assets/identity/marks/splorpmark-mono.svg" alt="">Black ink</a>
+      <a download href="../assets/identity/marks/splorpmark-paper.svg"><img src="../assets/identity/marks/splorpmark-paper.svg" alt="">Paper ink</a>
+    </div>
+    <p>Use full color at 32 px wide or larger. For smaller placements, use one ink. For browser tabs, use the <a download href="../assets/identity/marks/favicon.svg">dedicated favicon</a>.</p>
+    <p>Scale both axes together. To pair the symbol with the wordmark, use the <a download href="../assets/identity/marks/splorp-lockup.svg">original lockup</a>. Its internal spacing is part of the artwork.</p>
+  </section>
+</main>
+<footer><span>Splorp / Department of Personal Space</span><span>End of plate 01</span></footer>
+</html>
