@@ -339,6 +339,10 @@ function safeAssetHeaders(assetHeaders: Headers): Headers {
   const contentType = (assetHeaders.get("content-type") || "").toLowerCase();
   if (ACTIVE_CONTENT_TYPES.some((t) => contentType.startsWith(t))) {
     headers.set("content-type", "text/plain; charset=utf-8");
+  } else if (!contentType) {
+    // No declared type: force a download-only opaque type so browsers
+    // can't content-sniff the body into an executable document.
+    headers.set("content-type", "application/octet-stream");
   }
   return headers;
 }

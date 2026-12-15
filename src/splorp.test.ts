@@ -206,6 +206,16 @@ describe("serveRawAsset", () => {
     assert.equal(safe.headers.get("content-type"), "video/mp4");
   });
 
+  it("forces octet-stream when the asset server declares no content type", async () => {
+    const untyped: AssetsLike = {
+      async fetch() {
+        return new Response("binary-ish", { status: 200 });
+      },
+    };
+    const res = await serveRawAsset(req(undefined, "/_raw/blob.bin"), untyped);
+    assert.equal(res.headers.get("content-type"), "application/octet-stream");
+  });
+
   it("passes through full responses with accept-ranges when no range requested", async () => {
     const res = await serveRawAsset(req(), rawAssets("0123456789"));
     assert.equal(res.status, 200);
