@@ -26,6 +26,7 @@ const MAX_BODY_CHARS = 400;
 const MAX_TARGET_CHARS = 1024;
 const MAX_JSON_BYTES = 4096;
 const MAX_CONSECUTIVE_PER_IP = 3;
+const MAX_COMMENTS_PER_HOUR = 12;
 const TARGETS_MANIFEST_PATH = "/_assets/targets.json";
 
 export function expandIpv6(ip: string): string[] | null {
@@ -189,27 +190,24 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+const DUPLICATE_COMMENT_SQL = `SELECT 1 FROM (
+  SELECT author_ip_hash, body FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
+) WHERE author_ip_hash = ? AND body = ?`;
+
 const INSERT_COMMENT_SQL = `INSERT INTO comments (target, author_ip_hash, masked_ip, body)
 SELECT ?, ?, ?, ?
-WHERE NOT EXISTS (
-  SELECT 1 FROM (
-    SELECT author_ip_hash AS h, body AS b FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
-  ) WHERE h = ? AND b = ?
-)
+WHERE NOT EXISTS (${DUPLICATE_COMMENT_SQL})
 AND (
   SELECT COUNT(*) FROM (
-    SELECT author_ip_hash AS h2 FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
-  ) WHERE h2 = ?
-) < 3
+    SELECT author_ip_hash FROM comments WHERE target = ? ORDER BY id DESC LIMIT ${MAX_CONSECUTIVE_PER_IP}
+  ) WHERE author_ip_hash = ?
+) < ${MAX_CONSECUTIVE_PER_IP}
+AND NOT EXISTS (
+  SELECT 1 FROM comments
+  WHERE author_ip_hash = ? AND created_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')
+  LIMIT 1 OFFSET ${MAX_COMMENTS_PER_HOUR - 1}
+)
 RETURNING id, masked_ip AS maskedIp, body, created_at AS createdAt`;
-
-const DIAGNOSE_SQL = `SELECT
-  (SELECT COUNT(*) FROM (
-    SELECT author_ip_hash AS h, body AS b FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
-  ) WHERE h = ? AND b = ?) AS dupes,
-  (SELECT COUNT(*) FROM (
-    SELECT author_ip_hash AS h2 FROM comments WHERE target = ? ORDER BY id DESC LIMIT 3
-  ) WHERE h2 = ?) AS recent`;
 
 export async function handleCommentsRequest(
   request: Request,
@@ -310,19 +308,15 @@ export async function handleCommentsRequest(
 
     const inserted = await db
       .prepare(INSERT_COMMENT_SQL)
-      .bind(target, ipHash, maskedIp, body, target, ipHash, body, target, ipHash)
+      .bind(target, ipHash, maskedIp, body, target, ipHash, body, target, ipHash, ipHash)
       .first<CommentRecord>();
 
     if (inserted) {
       return jsonResponse({ comment: inserted }, 201);
     }
 
-    const diagnosis = await db
-      .prepare(DIAGNOSE_SQL)
-      .bind(target, ipHash, body, target, ipHash)
-      .first<{ dupes: number; recent: number }>();
-
-    if (diagnosis && diagnosis.dupes > 0) {
+    const duplicate = await db.prepare(DUPLICATE_COMMENT_SQL).bind(target, ipHash, body).first();
+    if (duplicate) {
       return jsonResponse({ error: "Duplicate comment ignored." }, 409);
     }
     return jsonResponse({ error: "Please wait before posting more comments here." }, 429);
