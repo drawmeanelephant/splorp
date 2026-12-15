@@ -1,0 +1,8 @@
+# Route review requests to the owner for workflow, deploy, and policy changes.
+* @drawmeanelephant
+
+/.github/ @drawmeanelephant
+/wrangler.jsonc @drawmeanelephant
+/migrations/ @drawmeanelephant
+/AGENTS.md @drawmeanelephant
+/SECURITY.md @drawmeanelephant

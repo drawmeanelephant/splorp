@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { describe, it, type TestContext } from "node:test";
+import { Database, type SQLQueryBindings } from "bun:sqlite";
+import { afterEach, describe, it } from "bun:test";
 import sharp from "sharp";
 import { buildSite } from "./build.ts";
+import { DIR_ART_HEIGHT, DIR_ART_WIDTH, renderDirectoryArt } from "./dirart.ts";
+import { identityUrl, renderBrandMark, renderIcon } from "./identity.ts";
 import { parseRangeHeader } from "./range.ts";
 import {
   handleCommentsRequest,
@@ -78,10 +80,14 @@ describe("buildSite", () => {
       assert.equal(firstRun.images, 2);
       assert.equal(firstRun.thumbnailsGenerated, 3);
       assert.equal(firstRun.thumbnailsCached, 0);
+      assert.equal(firstRun.directoryArtGenerated, 0, "custom .dir.png wins over generated art");
+      assert.equal(firstRun.directoryArtCached, 0);
 
       const secondRun = await buildSite(projectDir, { quiet: true });
       assert.equal(secondRun.thumbnailsGenerated, 0);
       assert.equal(secondRun.thumbnailsCached, 3);
+      assert.equal(secondRun.directoryArtGenerated, 0);
+      assert.equal(secondRun.directoryArtCached, 0);
 
       const rootHtml = await readFile(path.join(projectDir, "dist", "index.html"), "utf8");
       assert.ok(rootHtml.includes("Root &lt;script&gt;alert(1)&lt;/script&gt;"));
@@ -92,6 +98,18 @@ describe("buildSite", () => {
       assert.ok(rootHtml.includes("archive.tar.gz"));
       assert.ok(rootHtml.includes("<audio controls"));
       assert.ok(!rootHtml.includes("escaped.txt"));
+      assert.ok(rootHtml.includes('href="/_assets/identity/marks/favicon.svg"'));
+      assert.ok(rootHtml.includes("site-brand-mark"));
+      assert.ok(rootHtml.includes("splorp-stamp"));
+      assert.ok(rootHtml.includes("tag-icon"));
+
+      const notFoundHtml = await readFile(path.join(projectDir, "dist", "404.html"), "utf8");
+      assert.ok(notFoundHtml.includes("/_assets/identity/motion/ident.svg"));
+      assert.ok(notFoundHtml.includes("not-found-ident"));
+
+      assert.ok(
+        await readFile(path.join(projectDir, "dist", "index.html"), "utf8").then((h) => h.includes("Files in. Internet out.")),
+      );
 
       const targets = JSON.parse(await readFile(path.join(projectDir, "dist", "_assets", "targets.json"), "utf8"));
       assert.deepEqual(targets, [".index", "album/01.png", "album/02.png", "hello.ts", "readme.txt"]);
@@ -240,6 +258,9 @@ describe("serveRawAsset", () => {
     const res = await serveRawAsset(req(), rawAssets("0123456789"));
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("accept-ranges"), "bytes");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("referrer-policy"), "same-origin");
     assert.equal(await res.text(), "0123456789");
   });
 
@@ -342,9 +363,17 @@ describe("serveRawAsset", () => {
 });
 
 describe("worker comments API", () => {
-  async function setupComments(t: TestContext, targets = ["album/01.png"]) {
-    const sqlite = new DatabaseSync(":memory:");
-    t.after(() => sqlite.close());
+  const cleanup: Array<() => void> = [];
+  afterEach(() => {
+    for (const fn of cleanup.splice(0)) fn();
+  });
+
+  async function setupComments(
+    targets = ["album/01.png"],
+    assets: AssetsLike = fakeAssetsWithManifest(targets),
+  ) {
+    const sqlite = new Database(":memory:");
+    cleanup.push(() => sqlite.close());
     const migrations = new URL("../migrations/", import.meta.url);
     for (const file of (await readdir(migrations)).sort()) {
       if (file.endsWith(".sql")) sqlite.exec(await readFile(new URL(file, migrations), "utf8"));
@@ -354,7 +383,7 @@ describe("worker comments API", () => {
       prepare(query: string) {
         const statement = sqlite.prepare(query);
         return {
-          bind(...values: SQLInputValue[]) {
+          bind(...values: SQLQueryBindings[]) {
             return {
               async all<T>() {
                 return { results: statement.all(...values) as T[] };
@@ -367,7 +396,6 @@ describe("worker comments API", () => {
         };
       },
     };
-    const assets = fakeAssetsWithManifest(targets);
     const post = (body: string, ip = "198.51.100.7", target = targets[0]) =>
       handleCommentsRequest(
         new Request("https://example.com/api/comments", {
@@ -412,10 +440,19 @@ describe("worker comments API", () => {
     const res = await handleCommentsRequest(new Request("https://example.com/api/comments?target=.index"), {});
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { enabled: false, comments: [] });
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.equal(res.headers.get("referrer-policy"), "same-origin");
   });
 
-  it("posts, lists, deduplicates, and rate-limits comments", async (t) => {
-    const { db, post } = await setupComments(t);
+  it("advertises allowed methods on 405", async () => {
+    const res = await handleCommentsRequest(new Request("https://example.com/api/comments", { method: "DELETE" }), {});
+    assert.equal(res.status, 405);
+    assert.equal(res.headers.get("allow"), "GET, POST");
+  });
+
+  it("posts, lists, deduplicates, and rate-limits comments", async () => {
+    const { db, post } = await setupComments();
 
     const r1 = await post("Nice shot!");
     assert.equal(r1.status, 201);
@@ -440,9 +477,9 @@ describe("worker comments API", () => {
     assert.equal(listData.comments.length, 4);
   });
 
-  it("allows 12 accepted comments per network across the gallery in a rolling hour", async (t) => {
+  it("allows 12 accepted comments per network across the gallery in a rolling hour", async () => {
     const files = ["a.png", "b.png", "c.png", "d.png"];
-    const { post, sqlite } = await setupComments(t, [".index", ...files]);
+    const { post, sqlite } = await setupComments([".index", ...files]);
     const ip = "198.51.100.7";
     for (const target of files) {
       assert.equal((await post("one", ip, target)).status, 201);
@@ -462,8 +499,8 @@ describe("worker comments API", () => {
     assert.equal((await post("one more", ip, ".index")).status, 429);
   });
 
-  it("rate-limits IPv6 rotation within a /48 as one identity", async (t) => {
-    const { post: postV6 } = await setupComments(t);
+  it("rate-limits IPv6 rotation within a /48 as one identity", async () => {
+    const { post: postV6 } = await setupComments();
 
     // three distinct posts from rotating addresses inside one /64 all share the budget
     assert.equal((await postV6("one", "2001:db8:dead:beef::1")).status, 201);
@@ -474,8 +511,8 @@ describe("worker comments API", () => {
     assert.equal((await postV6("five", "2001:db8:beaf::1")).status, 201);
   });
 
-  it("rejects non-JSON content types and oversized bodies", async (t) => {
-    const { db } = await setupComments(t);
+  it("rejects non-JSON content types and oversized bodies", async () => {
+    const { db } = await setupComments();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const formPost = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -498,8 +535,8 @@ describe("worker comments API", () => {
     assert.equal(bigPost.status, 413);
   });
 
-  it("rejects comments to targets not in the build manifest", async (t) => {
-    const { db } = await setupComments(t);
+  it("rejects comments to targets not in the build manifest", async () => {
+    const { db } = await setupComments();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const res = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -514,8 +551,8 @@ describe("worker comments API", () => {
     assert.equal(data.error, "Unknown comment target.");
   });
 
-  it("throws when the targets manifest is unavailable (worker catches it as a 500)", async (t) => {
-    const { db } = await setupComments(t);
+  it("throws when the targets manifest is unavailable (worker catches it as a 500)", async () => {
+    const { db } = await setupComments();
     const assets = fakeAssetsWithManifest(null);
     const request = new Request("https://example.com/api/comments", {
       method: "POST",
@@ -531,6 +568,52 @@ describe("worker comments API", () => {
       thrown = err;
     }
     assert.ok(thrown instanceof Error && String(thrown).includes("targets manifest unavailable"));
+  });
+
+  it("caches target manifest lookups per asset binding", async () => {
+    const fetches = new Map<string, number>();
+    const assets: AssetsLike = {
+      async fetch(request) {
+        const pathname = new URL(request.url).pathname;
+        fetches.set(pathname, (fetches.get(pathname) ?? 0) + 1);
+        const payload = pathname === "/_assets/targets.json" ? ["album/01.png"] : { enabled: true };
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    };
+    const { post } = await setupComments(["album/01.png"], assets);
+    assert.equal((await post("one", "198.51.100.1")).status, 201);
+    assert.equal((await post("two", "198.51.101.1")).status, 201);
+    assert.equal((await post("three", "198.51.102.1")).status, 201);
+    assert.equal(fetches.get("/_assets/targets.json"), 1);
+    assert.equal(fetches.get("/_assets/comments.json"), 1);
+  });
+
+  it("fails closed when Turnstile verification times out", async () => {
+    const originalFetch = globalThis.fetch;
+    cleanup.push(() => {
+      globalThis.fetch = originalFetch;
+    });
+    globalThis.fetch = Object.assign(
+      async () => {
+        throw new DOMException("timed out", "TimeoutError");
+      },
+      { preconnect: originalFetch.preconnect },
+    );
+
+    const { db } = await setupComments();
+    const res = await handleCommentsRequest(
+      new Request("https://example.com/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.7" },
+        body: JSON.stringify({ target: "album/01.png", body: "hi", turnstileToken: "token" }),
+      }),
+      { COMMENTS_DB: db, ASSETS: fakeAssetsWithManifest(["album/01.png"]), TURNSTILE_SECRET_KEY: "secret" },
+    );
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { error: "Verification failed. Please retry." });
   });
 });
 
@@ -638,6 +721,33 @@ describe("comments enabled/disabled enforcement", () => {
   });
 });
 
+describe("identity assets", () => {
+  it("copies the real repo identity kit into the build", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-identity-"));
+    try {
+      const projectDir = path.join(tmp, "site");
+      await mkdir(path.join(projectDir, "content"), { recursive: true });
+      await mkdir(path.join(projectDir, "assets", "identity", "marks"), { recursive: true });
+      await writeFile(
+        path.join(projectDir, "assets", "identity", "marks", "favicon.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg"><title>Splorp favicon</title></svg>',
+        "utf8",
+      );
+
+      await buildSite(projectDir, { quiet: true });
+      const copied = await readFile(
+        path.join(projectDir, "dist", "_assets", "identity", "marks", "favicon.svg"),
+        "utf8",
+      );
+      assert.ok(copied.includes("Splorp favicon"));
+      const notFound = await readFile(path.join(projectDir, "dist", "404.html"), "utf8");
+      assert.ok(notFound.includes("/_assets/identity/motion/ident.svg"));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("round-2 correctness regressions", () => {
   it("keeps real directories owning their realpath when symlink aliases are added", async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-alias-"));
@@ -658,6 +768,19 @@ describe("round-2 correctness regressions", () => {
     }
   });
 
+  it("rejects generated thumbnail directory names at any depth", async () => {
+    for (const dirName of ["_dir.svg", path.join("album", "_DIR.WEBP")]) {
+      const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-resv-art-"));
+      try {
+        const projectDir = path.join(tmp, "site");
+        await mkdir(path.join(projectDir, "content", dirName), { recursive: true });
+        await assert.rejects(buildSite(projectDir, { quiet: true }), /reserved output name/, dirName);
+      } finally {
+        await rm(tmp, { recursive: true, force: true });
+      }
+    }
+  });
+
   it("rejects reserved directory names case-insensitively at any depth", async () => {
     for (const dirName of ["INDEX.html", path.join("album", "index.html"), "_RAW"]) {
       const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-resv-"));
@@ -669,6 +792,73 @@ describe("round-2 correctness regressions", () => {
         await rm(tmp, { recursive: true, force: true });
       }
     }
+  });
+
+  it("generates deterministic directory art for folders without a .dir image", async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-dirart-"));
+    try {
+      const projectDir = path.join(tmp, "site");
+      await mkdir(path.join(projectDir, "content", "sessions", "2026-12-14"), { recursive: true });
+      await mkdir(path.join(projectDir, "content", "radio"), { recursive: true });
+
+      const first = await buildSite(projectDir, { quiet: true });
+      assert.equal(first.directoryArtGenerated, 3);
+      assert.equal(first.directoryArtCached, 0);
+
+      const second = await buildSite(projectDir, { quiet: true });
+      assert.equal(second.directoryArtGenerated, 0);
+      assert.equal(second.directoryArtCached, 3);
+
+      const rootHtml = await readFile(path.join(projectDir, "dist", "index.html"), "utf8");
+      assert.ok(rootHtml.includes("/_thumbs/radio/_dir.svg"));
+      assert.ok(rootHtml.includes("/_thumbs/sessions/_dir.svg"));
+
+      const svg = await readFile(path.join(projectDir, "dist", "_thumbs", "radio", "_dir.svg"), "utf8");
+      assert.ok(svg.startsWith("<svg"));
+      assert.ok(svg.includes(">radio</text>"));
+      assert.ok(svg.includes("#00df20"), "art uses the configured theme accent");
+
+      const theme = {
+        bg: "#08000f",
+        surface: "#1c0829",
+        surfaceHover: "#2b0d3d",
+        border: "#3f1459",
+        text: "#efefef",
+        muted: "#b49ac6",
+        accent: "#00df20",
+        accentHover: "#3dff58",
+      };
+      const a = renderDirectoryArt("radio", theme);
+      const b = renderDirectoryArt("radio", theme);
+      const c = renderDirectoryArt("sessions", theme);
+      assert.equal(a.svg, b.svg, "same path is deterministic");
+      assert.notEqual(a.svg, c.svg, "different paths differ");
+      assert.equal(a.width, DIR_ART_WIDTH);
+      assert.equal(a.height, DIR_ART_HEIGHT);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("escapes identity asset paths and generated SVG labels", () => {
+    assert.throws(() => identityUrl("../secrets.txt"), /escapes its root/);
+    assert.equal(identityUrl("marks/favicon.svg"), "/_assets/identity/marks/favicon.svg");
+    assert.ok(renderIcon("folder").includes("currentColor"));
+    assert.ok(renderBrandMark().includes("Splorp"));
+
+    const theme = {
+      bg: "#08000f",
+      surface: "#1c0829",
+      surfaceHover: "#2b0d3d",
+      border: "#3f1459",
+      text: "#efefef",
+      muted: "#b49ac6",
+      accent: "#00df20",
+      accentHover: "#3dff58",
+    };
+    const art = renderDirectoryArt('evil"><script>alert(1)</script>', theme);
+    assert.ok(!art.svg.includes("<script>"));
+    assert.ok(art.svg.includes("&lt;script&gt;"));
   });
 
   it("excludes carriage-return targets from comment support", async () => {

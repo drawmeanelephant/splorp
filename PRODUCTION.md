@@ -13,14 +13,14 @@ Look for a new `splorp-comments` database and `COMMENTS_DB` bound to that databa
 From the deployed revision, inspect the pending migrations.
 
 ```sh
-npx wrangler d1 migrations list splorp-comments --remote
+bunx wrangler d1 migrations list splorp-comments --remote
 ```
 
 Compare the list with [migrations](migrations/) in the deployed revision. A new database should list every migration, starting with `0001_comments.sql`. Stop if the list differs from what you expect. Review the SQL before you apply the pending migrations and check again.
 
 ```sh
-npx wrangler d1 migrations apply splorp-comments --remote
-npx wrangler d1 migrations list splorp-comments --remote
+bunx wrangler d1 migrations apply splorp-comments --remote
+bunx wrangler d1 migrations list splorp-comments --remote
 ```
 
 Save the initial list, the successful migration output or error, and the final list. Expect no pending migrations afterward. If none were pending initially, record that instead of claiming a fresh apply.

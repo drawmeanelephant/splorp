@@ -1,0 +1,13 @@
+/* SPLORPCORE / 0.1 | factory defaults, not requirements */
+:root {
+  color-scheme: dark;
+  --splorp-void: #08000F; --splorp-grape: #230735; --splorp-bruise: #3F1459;
+  --splorp-slime: #00DF20; --splorp-paper: #EFEFEF; --splorp-muted: #B5A6C0;
+  --splorp-font: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --splorp-radius: 4px;
+  --splorp-focus: 2px solid var(--splorp-slime);
+}
+.splorp-icon { width: 1.4em; height: 1.4em; vertical-align: middle; color: var(--splorp-slime); }
+.splorp-stamp { display: inline-block; width: min(100%, 320px); }
+.splorp-stamp img { display: block; width: 100%; height: auto; }
+.splorp-stamp:focus-visible { outline: var(--splorp-focus); outline-offset: 4px; }
