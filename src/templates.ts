@@ -219,10 +219,16 @@ export function renderDirectoryPage(opts: {
       `<li><span class="tag">${renderIcon(fileKindIcon("code"), "tag-icon")}CODE</span> <a href="${viewHref(file.relPath)}">${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
     );
   }
-  for (const file of dir.archives) {
-    fileRows.push(
-      `<li><span class="tag">${renderIcon(fileKindIcon("archive"), "tag-icon")}ARCH</span> <a href="${rawHref(file.relPath)}" download>${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
-    );
+  for (const file of dir.downloads) {
+    const url = rawHref(file.relPath);
+    const name = escapeHtml(file.name);
+    const pdf = file.kind === "pdf";
+    const label = file.kind === "archive" ? "ARCH" : file.kind.toUpperCase();
+    const icon = pdf ? "text" : file.kind === "font" ? "download" : "archive";
+    const links = pdf
+      ? `<a href="${url}">${name}</a> <a href="${url}" download aria-label="Download ${name}">${renderIcon("download")} Download</a>`
+      : `<a href="${url}" download>${name}</a>`;
+    fileRows.push(`<li><span class="tag">${renderIcon(icon, "tag-icon")}${label}</span> ${links} <span class="size">${formatBytes(file.size)}</span></li>`);
   }
 
   if (fileRows.length > 0) {

@@ -44,6 +44,34 @@ function fakeAssetsWithManifest(targets: string[] | null): AssetsLike {
 }
 
 describe("buildSite", () => {
+  it("publishes original PDFs and fonts only in explicitly marked release folders", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "splorp-release-"));
+    const content = path.join(root, "content");
+    const output = path.join(root, "dist");
+    const bytes = Buffer.from([0, 255, 128, 65]);
+    try {
+      await mkdir(path.join(content, "drafts"), { recursive: true });
+      for (const name of ["A & B.PDF", "Set.otf", "Set.ttf", "Set.woff2", ".private.pdf", "drafts/test.pdf"]) {
+        await writeFile(path.join(content, name), bytes);
+      }
+      await buildSite(root, { quiet: true });
+      const sizes = async () => JSON.parse(await readFile(path.join(output, "_assets/sizes.json"), "utf8"));
+      assert.deepEqual(await sizes(), {});
+      await writeFile(path.join(content, ".release"), "");
+      await buildSite(root, { quiet: true });
+      assert.deepEqual(await sizes(), { "A & B.PDF": 4, "Set.otf": 4, "Set.ttf": 4, "Set.woff2": 4 });
+      const html = await readFile(path.join(output, "index.html"), "utf8");
+      assert.ok(html.includes('href="/_raw/A%20%26%20B.PDF">A &amp; B.PDF</a>'));
+      assert.ok(html.includes('href="/_raw/A%20%26%20B.PDF" download'));
+      for (const ext of ["otf", "ttf", "woff2"]) {
+        assert.ok(html.includes(`href="/_raw/Set.${ext}" download`));
+        assert.deepEqual(await readFile(path.join(output, "_raw", `Set.${ext}`)), bytes);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("builds directories, thumbnails, dotfile metadata, escaping, manifest, and symlink containment", async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-test-"));
     const outsideFile = path.join(tmp, "secret.txt");
