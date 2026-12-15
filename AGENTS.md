@@ -19,22 +19,23 @@ HTTP Range support plus optional anonymous comments backed by D1.
 
 ## Verified commands
 
-Run from the repo root. Bun is fine locally; CI uses Node 22.18+.
+Run from the repo root with Bun 1.4.5 (`.bun-version` is the pin). This repo is
+Bun-native; do not add a Node-only dependency or `node:*` import to the runtime
+path just because a package's README assumes Node.
 
-- `npm install` or `bun install` once (CI/clones: `bun install --frozen-lockfile`).
-- `npm run build` — rebuild `dist/` from `content/`.
-- `npm test` — `node --test src/*.test.ts`.
-- `npm run typecheck` — `tsc --noEmit`.
-- `npm run preview` — build and serve on loopback (no D1; comments report disabled).
-- `npm run dev` — build and `wrangler dev` with the D1 binding.
+- `bun install` once (CI/clones: `bun install --frozen-lockfile`).
+- `bun run build` — rebuild `dist/` from `content/`.
+- `bun test` — `bun:test` with a disposable in-memory `bun:sqlite` comments DB.
+- `bun run typecheck` — `bun check` (reads `tsconfig.json`).
+- `bun run preview` — build and serve on loopback (no D1; comments report disabled).
+- `bun run dev` — build and `bunx wrangler dev` with the D1 binding.
 
 Before finishing any change, run all three checks:
-`npm test`, `npm run typecheck`, and `npm run build`.
+`bun test`, `bun run typecheck`, and `bun run build`.
 
-`npm test` uses `node:test` and `node:sqlite`. It does not run under `bun test`:
-Bun executes `node:test` files with its own runner and `describe` is undefined
-there. If `npm` resolves to a Bun shim, use a real Node 22.18+ binary (see
-`.nvmrc`).
+If `npm` on a machine is a Bun shim, `npm test` may fail because the script is
+named for Bun's runner. Use `bun` directly; this is a machine issue, not a repo
+issue.
 
 ## Architecture rules
 
@@ -58,7 +59,7 @@ there. If `npm` resolves to a Bun shim, use a real Node 22.18+ binary (see
 
 - Never edit an applied migration. Add a new numbered `migrations/NNNN_*.sql`
   file; `0001_comments.sql` is immutable once shipped.
-- The SQL in `worker.ts` is exercised against `node:sqlite` in
+- The SQL in `worker.ts` is exercised against `bun:sqlite` in
   `src/splorp.test.ts`, including all migrations. Keep it portable SQL.
 - Rate-limit identity is the IPv4 `/24` or IPv6 `/48`, hashed. Do not store or
   log raw IPs.
@@ -75,6 +76,6 @@ there. If `npm` resolves to a Bun shim, use a real Node 22.18+ binary (see
 ## Deploy safety
 
 - `wrangler.jsonc` targets the real custom domain `splorp.filed.fyi`. Do not
-  run `npm run deploy` or remote D1 migrations without explicit user approval.
+  run `bun run deploy` or remote D1 migrations without explicit user approval.
 - Follow `PRODUCTION.md` for verification, and never paste secrets, account
   IDs, IPs, or tokens into docs or commits.

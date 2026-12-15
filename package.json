@@ -8,21 +8,20 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node src/build.ts",
-    "preview": "node src/build.ts && node src/preview.ts",
-    "dev": "node src/build.ts && wrangler dev",
-    "deploy": "node src/build.ts && wrangler deploy",
-    "typecheck": "tsc --noEmit",
-    "cf-typegen": "wrangler types --include-runtime=false",
-    "test": "node --test src/*.test.ts"
+    "build": "bun src/build.ts",
+    "preview": "bun src/build.ts && bun src/preview.ts",
+    "dev": "bun src/build.ts && bunx wrangler dev",
+    "deploy": "bun src/build.ts && bunx wrangler deploy",
+    "typecheck": "bun check",
+    "cf-typegen": "bunx wrangler types --include-runtime=false",
+    "test": "bun test"
   },
   "dependencies": {
     "sharp": "0.35.6"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261129.1",
-    "@types/node": "26.6.11",
-    "typescript": "7.0.2",
+    "@types/bun": "1.4.5",
     "wrangler": "4.170.0"
   },
   "license": "GPL-2.0-only"

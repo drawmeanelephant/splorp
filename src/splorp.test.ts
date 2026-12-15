@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { describe, it, type TestContext } from "node:test";
+import { Database, type SQLQueryBindings } from "bun:sqlite";
+import { afterEach, describe, it } from "bun:test";
 import sharp from "sharp";
 import { buildSite } from "./build.ts";
 import { parseRangeHeader } from "./range.ts";
@@ -345,13 +345,17 @@ describe("serveRawAsset", () => {
 });
 
 describe("worker comments API", () => {
+  const cleanup: Array<() => void> = [];
+  afterEach(() => {
+    for (const fn of cleanup.splice(0)) fn();
+  });
+
   async function setupComments(
-    t: TestContext,
     targets = ["album/01.png"],
     assets: AssetsLike = fakeAssetsWithManifest(targets),
   ) {
-    const sqlite = new DatabaseSync(":memory:");
-    t.after(() => sqlite.close());
+    const sqlite = new Database(":memory:");
+    cleanup.push(() => sqlite.close());
     const migrations = new URL("../migrations/", import.meta.url);
     for (const file of (await readdir(migrations)).sort()) {
       if (file.endsWith(".sql")) sqlite.exec(await readFile(new URL(file, migrations), "utf8"));
@@ -361,7 +365,7 @@ describe("worker comments API", () => {
       prepare(query: string) {
         const statement = sqlite.prepare(query);
         return {
-          bind(...values: SQLInputValue[]) {
+          bind(...values: SQLQueryBindings[]) {
             return {
               async all<T>() {
                 return { results: statement.all(...values) as T[] };
@@ -429,8 +433,8 @@ describe("worker comments API", () => {
     assert.equal(res.headers.get("allow"), "GET, POST");
   });
 
-  it("posts, lists, deduplicates, and rate-limits comments", async (t) => {
-    const { db, post } = await setupComments(t);
+  it("posts, lists, deduplicates, and rate-limits comments", async () => {
+    const { db, post } = await setupComments();
 
     const r1 = await post("Nice shot!");
     assert.equal(r1.status, 201);
@@ -455,9 +459,9 @@ describe("worker comments API", () => {
     assert.equal(listData.comments.length, 4);
   });
 
-  it("allows 12 accepted comments per network across the gallery in a rolling hour", async (t) => {
+  it("allows 12 accepted comments per network across the gallery in a rolling hour", async () => {
     const files = ["a.png", "b.png", "c.png", "d.png"];
-    const { post, sqlite } = await setupComments(t, [".index", ...files]);
+    const { post, sqlite } = await setupComments([".index", ...files]);
     const ip = "198.51.100.7";
     for (const target of files) {
       assert.equal((await post("one", ip, target)).status, 201);
@@ -477,8 +481,8 @@ describe("worker comments API", () => {
     assert.equal((await post("one more", ip, ".index")).status, 429);
   });
 
-  it("rate-limits IPv6 rotation within a /48 as one identity", async (t) => {
-    const { post: postV6 } = await setupComments(t);
+  it("rate-limits IPv6 rotation within a /48 as one identity", async () => {
+    const { post: postV6 } = await setupComments();
 
     // three distinct posts from rotating addresses inside one /64 all share the budget
     assert.equal((await postV6("one", "2001:db8:dead:beef::1")).status, 201);
@@ -489,8 +493,8 @@ describe("worker comments API", () => {
     assert.equal((await postV6("five", "2001:db8:beaf::1")).status, 201);
   });
 
-  it("rejects non-JSON content types and oversized bodies", async (t) => {
-    const { db } = await setupComments(t);
+  it("rejects non-JSON content types and oversized bodies", async () => {
+    const { db } = await setupComments();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const formPost = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -513,8 +517,8 @@ describe("worker comments API", () => {
     assert.equal(bigPost.status, 413);
   });
 
-  it("rejects comments to targets not in the build manifest", async (t) => {
-    const { db } = await setupComments(t);
+  it("rejects comments to targets not in the build manifest", async () => {
+    const { db } = await setupComments();
     const assets = fakeAssetsWithManifest(["album/01.png"]);
     const res = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
@@ -529,8 +533,8 @@ describe("worker comments API", () => {
     assert.equal(data.error, "Unknown comment target.");
   });
 
-  it("throws when the targets manifest is unavailable (worker catches it as a 500)", async (t) => {
-    const { db } = await setupComments(t);
+  it("throws when the targets manifest is unavailable (worker catches it as a 500)", async () => {
+    const { db } = await setupComments();
     const assets = fakeAssetsWithManifest(null);
     const request = new Request("https://example.com/api/comments", {
       method: "POST",
@@ -548,7 +552,7 @@ describe("worker comments API", () => {
     assert.ok(thrown instanceof Error && String(thrown).includes("targets manifest unavailable"));
   });
 
-  it("caches target manifest lookups per asset binding", async (t) => {
+  it("caches target manifest lookups per asset binding", async () => {
     const fetches = new Map<string, number>();
     const assets: AssetsLike = {
       async fetch(request) {
@@ -561,7 +565,7 @@ describe("worker comments API", () => {
         });
       },
     };
-    const { post } = await setupComments(t, ["album/01.png"], assets);
+    const { post } = await setupComments(["album/01.png"], assets);
     assert.equal((await post("one", "198.51.100.1")).status, 201);
     assert.equal((await post("two", "198.51.101.1")).status, 201);
     assert.equal((await post("three", "198.51.102.1")).status, 201);
@@ -569,16 +573,19 @@ describe("worker comments API", () => {
     assert.equal(fetches.get("/_assets/comments.json"), 1);
   });
 
-  it("fails closed when Turnstile verification times out", async (t) => {
+  it("fails closed when Turnstile verification times out", async () => {
     const originalFetch = globalThis.fetch;
-    t.after(() => {
+    cleanup.push(() => {
       globalThis.fetch = originalFetch;
     });
-    globalThis.fetch = (async () => {
-      throw new DOMException("timed out", "TimeoutError");
-    }) as typeof fetch;
+    globalThis.fetch = Object.assign(
+      async () => {
+        throw new DOMException("timed out", "TimeoutError");
+      },
+      { preconnect: originalFetch.preconnect },
+    );
 
-    const { db } = await setupComments(t);
+    const { db } = await setupComments();
     const res = await handleCommentsRequest(
       new Request("https://example.com/api/comments", {
         method: "POST",
