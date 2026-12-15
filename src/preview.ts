@@ -17,6 +17,7 @@ const MIME_TYPES: Record<string, string> = {
   ".gif": "image/gif",
   ".avif": "image/avif",
   ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",

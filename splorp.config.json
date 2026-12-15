@@ -1,5 +1,6 @@
 {
   "siteName": "MySite",
+  "branding": true,
   "defaultRootTitle": "Welcome",
   "contentDir": "content",
   "outDir": "dist",
