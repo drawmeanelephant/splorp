@@ -7,7 +7,7 @@ import { afterEach, describe, it } from "bun:test";
 import sharp from "sharp";
 import { buildSite } from "./build.ts";
 import { DIR_ART_HEIGHT, DIR_ART_WIDTH, renderDirectoryArt } from "./dirart.ts";
-import { identityUrl, renderBrandMark, renderIcon } from "./identity.ts";
+import { identityUrl, renderBrandMark, renderIcon, renderSignal } from "./identity.ts";
 import { parseRangeHeader } from "./range.ts";
 import {
   handleCommentsRequest,
@@ -132,7 +132,8 @@ describe("buildSite", () => {
       const img1Html = await readFile(path.join(projectDir, "dist", "_view", "album", "01.png.html"), "utf8");
       assert.ok(img1Html.includes("First &lt;Photo&gt;"));
       assert.ok(img1Html.includes("Line two<br>Line three"));
-      assert.ok(img1Html.includes("(1/2)"));
+      assert.match(img1Html, />1\s*\/\s*2</);
+      assert.ok(img1Html.includes('href="/_raw/album/01.png" download'));
       assert.ok(img1Html.includes("/_view/album/02.png.html"));
 
       const thumbStat = await stat(path.join(projectDir, "dist", "_thumbs", "album", "01.png.webp"));
@@ -729,6 +730,12 @@ describe("comments enabled/disabled enforcement", () => {
 });
 
 describe("identity assets", () => {
+  it("gives each directory a repeatable signal, including paths with emoji", () => {
+    const piano = renderSignal("sessions/\u{1f3b9}");
+    assert.equal(piano, renderSignal("sessions/\u{1f3b9}"));
+    assert.notEqual(piano, renderSignal("sessions/\u{1f3b8}"));
+  });
+
   it("drops the factory assets and attribution when the publisher switches branding off", async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-identity-"));
     try {
@@ -757,7 +764,7 @@ describe("identity assets", () => {
       const output = path.join(projectDir, "dist");
       for (const file of ["index.html", "404.html", "_assets/style.css"]) {
         const page = await readFile(path.join(output, file), "utf8");
-        assert.doesNotMatch(page, /_assets\/identity\/|splorp\.filed\.fyi|Files in\. Internet out\.|Splorptype|class="site-brand-mark"/);
+        assert.doesNotMatch(page, /_assets\/identity\/|splorp\.filed\.fyi|Files in\. Internet out\.|Splorptype|class="(?:site-brand-mark|signal)"/);
         if (file.endsWith(".html")) assert.ok(page.includes("Radio &amp; Tape"));
       }
       await assert.rejects(readFile(path.join(output, "_assets/identity/marks/favicon.svg")), { code: "ENOENT" });

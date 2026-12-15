@@ -94,12 +94,26 @@ export function renderBrandMark(className = "site-brand-mark"): string {
   return `<svg class="${className}" viewBox="0 0 104 96" role="img" aria-label="Splorp" focusable="false"><title>Splorp</title><path d="M12 28 Q12 23 17 23 H35 L44 32 H85 Q90 32 90 37 V78 Q90 84 84 84 H18 Q12 84 12 78Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round"/><path d="M24 59 C15 51 20 39 31 40 C34 26 47 24 54 37 C65 23 82 29 80 43 C96 46 96 61 82 67 C80 80 62 80 54 70 C43 85 27 78 30 67 C24 66 21 63 24 59Z" fill="currentColor"/><circle cx="83" cy="14" r="5" fill="currentColor"/><circle cx="94" cy="22" r="2.6" fill="currentColor"/></svg>`;
 }
 
-export function renderSignal(): string {
-  const lines = Array.from({ length: 24 }, (_, i) => {
-    const y = 94 + i;
-    return `<path d="M0 ${y} C80 ${y} 80 ${20 + i * 6} 146 ${44 + i * 5} S220 ${238 - i * 9} 280 ${100 - i * 3} S360 ${y} 440 ${y}"/>`;
+export function renderSignal(directory = ""): string {
+  // Shift the phase per directory; taper both ends to the same fine thread.
+  let seed = 0;
+  for (const char of directory) seed = (Math.imul(seed, 31) + char.codePointAt(0)!) >>> 0;
+  const rings = Array.from({ length: 37 }, (_, i) => {
+    const t = Math.PI * i / 36;
+    const phase = 3 * t + (120 + seed % 360) * Math.PI / 180;
+    const pulse = Math.sin(t) ** 0.65;
+    const x = 40 + i * 10;
+    const y = 100 + Math.round(22 * pulse * Math.cos(phase));
+    const radius = 5 + Math.round(pulse * (50 + 32 * Math.sin(phase)));
+    const tilt = Math.round(32 * Math.cos(phase));
+    return `<ellipse cx="${x}" cy="${y}" rx="${Math.round(radius * 0.42)}" ry="${radius}" transform="rotate(${tilt} ${x} ${y})"/>`;
   });
-  return `<svg class="signal" aria-hidden="true" viewBox="0 0 440 210" fill="none" stroke="currentColor">${lines.join("")}</svg>`;
+  return `<svg class="signal" aria-hidden="true" focusable="false" viewBox="0 0 440 200">
+    <linearGradient id="spectrum" gradientUnits="userSpaceOnUse" x2="440"><stop stop-color="var(--muted)"/><stop offset=".52" stop-color="currentColor"/><stop offset="1" stop-color="var(--accent-hover)"/></linearGradient>
+    <path d="M0 100H440" stroke="currentColor" stroke-dasharray="2 6" opacity=".55"/>
+    <g fill="none" stroke="url(#spectrum)" stroke-width="2">${rings.join("")}</g>
+    <circle cx="432" cy="100" r="6" fill="currentColor"/>
+  </svg>`;
 }
 
 export function fileKindIcon(kind: string): IconName {

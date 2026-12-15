@@ -232,7 +232,7 @@ export function renderDirectoryPage(opts: {
   sections.unshift(`
 <section class="panel intro">
   ${dir.relPath ? renderBreadcrumbs(config.siteName, dir.relPath, false) : ""}
-  <div class="headline"><h1>${escapeHtml(heading)}</h1>${config.branding ? renderSignal() : ""}</div>
+  <div class="headline"><h1>${escapeHtml(heading)}</h1>${config.branding ? renderSignal(dir.relPath) : ""}</div>
   ${dir.indexText?.body ? `<pre class="dir-note">${escapeHtml(dir.indexText.body)}</pre>` : ""}
   ${links.length > 1 ? `<nav class="jump" aria-label="On this page">${links.join("")}</nav>` : ""}
 </section>`);
@@ -275,25 +275,30 @@ export function renderImagePage(opts: {
     : `<span class="nav-btn disabled">Next &raquo;</span>`;
 
   const navBar = `
-<div class="viewer-nav">
+<nav class="viewer-nav" aria-label="Photos">
   ${prevLink}
-  <span class="viewer-pos"><strong>${escapeHtml(title)}</strong> (${index + 1}/${total})</span>
+  <span class="viewer-pos">${index + 1} / ${total}</span>
   ${nextLink}
-</div>`;
+</nav>`;
 
   const bodyHtml = `
 <section class="panel viewer" data-back-href="${dirHref(dir.relPath)}">
   ${renderBreadcrumbs(config.siteName, dir.relPath, true)}
   ${navBar}
   <figure class="viewer-stage">
-    <img class="viewer-img" src="${rawHref(image.relPath)}" alt="${escapeHtml(title)}">
-    ${image.meta?.body ? `<figcaption class="image-caption">${escapeHtml(image.meta.body).replace(/\n/g, "<br>")}</figcaption>` : ""}
+    <div id="photo" class="viewer-viewport" role="region" aria-label="Photo">
+      <img class="viewer-img" src="${rawHref(image.relPath)}" alt="${escapeHtml(title)}">
+    </div>
+    <div class="viewer-meta">
+      <button type="button" class="nav-btn zoom" hidden aria-controls="photo">Zoom in</button>
+      <a href="${rawHref(image.relPath)}" target="_blank" rel="noopener">Original (${formatBytes(image.size)})</a>
+      <a href="${rawHref(image.relPath)}" download>${renderIcon("download")} Download</a>
+    </div>
+    <figcaption class="image-caption">
+      <h1>${escapeHtml(title)}</h1>
+      ${image.meta?.body ? escapeHtml(image.meta.body).replace(/\n/g, "<br>") : ""}
+    </figcaption>
   </figure>
-  <div class="viewer-meta">
-    <a href="${rawHref(image.relPath)}" target="_blank" rel="noopener">Full resolution (${formatBytes(image.size)})</a>
-    <button type="button" class="nav-btn zoom" hidden aria-pressed="false">Zoom</button>
-    <a href="${rawHref(image.relPath)}" download>${renderIcon("download")} Download original</a>
-  </div>
 </section>
 ${renderCommentsSection(config, image.relPath)}`;
 
@@ -438,11 +443,11 @@ a:hover {
   justify-content: space-between;
   gap: 3%;
 }
-.signal { width: 32%; flex: none; color: var(--accent); }
+.signal { width: 33%; flex: none; color: var(--accent); }
 .not-found { text-align: center; }
 .intro h1 {
   margin: 0;
-  font: ${branding ? "400" : "700"} clamp(2rem, 6.5vw, 5.5rem)/1.24 var(--display);
+  font: ${branding ? "400" : "700"} clamp(2rem, 6.45vw, 5.25rem)/1.16 var(--display);
   text-wrap: balance;
 }
 .jump {
@@ -500,13 +505,12 @@ a:hover {
 }
 
 .dir-note {
-  margin: 1rem 0 0;
-  text-align: left;
+  margin: 1.5rem 0 0;
+  padding-left: clamp(0.75rem, 1.5vw, 1.25rem);
+  border-left: 2px solid var(--border);
   white-space: pre-wrap;
-  word-break: break-word;
-  max-width: 78ch;
-  color: var(--text);
-  font: clamp(0.83rem, 1.2vw, 1rem)/1.75 var(--mono);
+  max-width: 96ch;
+  font: clamp(0.8125rem, 1.15vw, 0.9375rem)/1.65 var(--mono);
 }
 
 .grid {
@@ -514,7 +518,7 @@ a:hover {
   gap: 1.25rem;
 }
 .dir-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
 }
 .img-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
@@ -547,9 +551,9 @@ a:hover {
   font-size: 1.75rem;
 }
 .dir-card img, .folder-icon {
-  width: min(36%, 15rem);
+  width: 36%;
   flex: none;
-  aspect-ratio: 16/10;
+  aspect-ratio: 16/9;
   height: auto;
   object-fit: cover;
   border-radius: 0.8rem;
@@ -567,13 +571,19 @@ a:hover {
   object-fit: contain;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .signal g { transform-origin: center; animation: tune-in 850ms ease-out; }
   .card { transition: transform 180ms ease, border-color 180ms ease; }
   .card:hover { transform: translateY(-3px); }
 }
+@keyframes tune-in {
+  from { transform: scaleY(0.55); opacity: 0.3; }
+}
 @media (max-width: 42rem) {
-  .signal { display: none; }
-  .site-tagline { max-width: 9rem; font-size: 0.65rem; }
-  .intro h1 { font-size: clamp(1.85rem, 9vw, 3.5rem); }
+  .signal { width: 30%; }
+  .signal g { stroke-width: 3; }
+  .site-tagline { max-width: 8rem; font-size: 0.65rem; text-wrap: balance; }
+  .intro h1 { font-size: clamp(1.5rem, 7.5vw, 3.25rem); }
+  .dir-card { padding-right: 0.8rem; }
 }
 .folder-icon {
   display: grid;
@@ -650,27 +660,30 @@ a:hover {
 }
 
 .viewer { text-align: center; }
-.viewer-nav {
+.viewer-nav, .viewer-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin: 0.85rem 0;
+  justify-content: center;
+  gap: 0.25rem clamp(0.5rem, 2vw, 1.5rem);
+  margin-block: 0.75rem;
   flex-wrap: wrap;
 }
 .viewer-pos {
   flex: 1;
-  min-width: 0;
+  color: var(--muted);
+  font: 0.9rem var(--mono);
 }
 .nav-btn:not([hidden]) {
   display: inline-block;
-  padding: 0.65rem 0.85rem;
+  min-width: 5rem;
+  min-height: 44px;
+  padding: 0.6rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 2rem;
   background: var(--surface);
 }
-.zoom { color: var(--accent); cursor: pointer; font: inherit; }
-.zoom[aria-pressed="true"] { border-color: var(--accent); }
+.nav-btn:not(.disabled):active { transform: translateY(1px); }
+.zoom { color: var(--accent); cursor: pointer; font: inherit; width: 6rem; }
 .nav-btn.disabled {
   opacity: 0.35;
   pointer-events: none;
@@ -678,39 +691,44 @@ a:hover {
 
 .image-caption {
   color: var(--muted);
-  margin: 0.25rem auto 0.75rem;
-  max-width: 72ch;
+  margin-inline: auto;
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+.image-caption h1 {
+  margin: 0 0 0.25rem;
+  color: var(--text);
+  font: 600 1.2rem/1.35 var(--sans);
 }
 
-.viewer-stage {
-  margin: 0.75rem 0;
+.viewer-stage { margin: 0; }
+.viewer-viewport {
+  display: flex;
+  height: 68vh;
+  height: 68svh;
   overflow: auto;
+  background: var(--surface);
+  border-radius: 6px;
 }
 .viewer-img {
+  flex: none;
+  margin: auto;
   max-width: 100%;
-  max-height: 78vh;
-  width: auto;
-  height: auto;
-  border-radius: 4px;
-  cursor: zoom-in;
+  max-height: 100%;
 }
-.viewer-img.zoomed {
+.viewer-viewport.can-zoom img { cursor: zoom-in; }
+.viewer-viewport.zoomed img {
   max-width: none;
   max-height: none;
   cursor: zoom-out;
 }
 
-.viewer-meta {
-  display: flex;
-  justify-content: space-between;
+.viewer-meta { font-size: 0.9rem; }
+.viewer-meta a {
+  display: inline-flex;
   align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  font-size: 0.85rem;
-  color: var(--muted);
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border);
+  gap: 0.35rem;
+  min-height: 44px;
 }
 
 .text-header {
@@ -836,10 +854,58 @@ a:hover {
 export function renderClientScript(): string {
   return `(() => {
   const viewer = document.querySelector("[data-back-href]");
+  const viewport = document.querySelector(".viewer-viewport");
+  const img = document.querySelector(".viewer-img");
+  const zoom = document.querySelector(".zoom");
+  if (viewport && img && zoom) {
+    function fit() {
+      viewport.classList.remove("zoomed");
+      viewport.removeAttribute("tabindex");
+      zoom.textContent = "Zoom in";
+    }
+
+    function updateZoom() {
+      const canZoom = img.naturalWidth > viewport.offsetWidth || img.naturalHeight > viewport.offsetHeight;
+      if (!canZoom && viewport.classList.contains("zoomed")) fit();
+      viewport.classList.toggle("can-zoom", canZoom);
+      zoom.hidden = !canZoom;
+    }
+
+    function toggleZoom(event) {
+      if (zoom.hidden) return;
+      if (viewport.classList.contains("zoomed")) {
+        fit();
+        zoom.focus({ preventScroll: true });
+        return;
+      }
+      // Center the tapped detail, or the middle of the photo for button activation.
+      const rect = img.getBoundingClientRect();
+      const x = event.currentTarget === img ? (event.clientX - rect.left) / rect.width : 0.5;
+      const y = event.currentTarget === img ? (event.clientY - rect.top) / rect.height : 0.5;
+      viewport.classList.add("zoomed");
+      viewport.scrollLeft = x * img.offsetWidth - viewport.clientWidth / 2;
+      viewport.scrollTop = y * img.offsetHeight - viewport.clientHeight / 2;
+      viewport.tabIndex = 0;
+      viewport.focus({ preventScroll: true });
+      zoom.textContent = "Fit";
+    }
+
+    img.addEventListener("load", updateZoom);
+    window.addEventListener("resize", updateZoom);
+    img.addEventListener("click", toggleZoom);
+    zoom.addEventListener("click", toggleZoom);
+    updateZoom();
+  }
   if (viewer) {
     document.addEventListener("keydown", (event) => {
       const tag = event.target && event.target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) return;
+      if (viewport?.classList.contains("zoomed")) {
+        if (event.key === "Escape") zoom.click();
+        return;
+      }
+      if (event.repeat) return;
       if (event.key === "ArrowLeft") {
         const prev = document.querySelector('a[data-nav="prev"]');
         if (prev) prev.click();
@@ -851,15 +917,6 @@ export function renderClientScript(): string {
         if (back) window.location.href = back;
       }
     });
-  }
-
-  const img = document.querySelector(".viewer-img");
-  const zoom = document.querySelector(".zoom");
-  if (img && zoom) {
-    zoom.hidden = false;
-    const toggleZoom = () => zoom.setAttribute("aria-pressed", String(img.classList.toggle("zoomed")));
-    img.addEventListener("click", toggleZoom);
-    zoom.addEventListener("click", toggleZoom);
   }
 
   const section = document.querySelector("[data-comments-target]");

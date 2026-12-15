@@ -11,12 +11,17 @@ Everything is a file convention — there is no admin UI, no database schema for
 | You drop this in `content/` | You get |
 | --- | --- |
 | subdirectories | directory grid (with optional thumbnails) |
-| `.jpg .jpeg .png .gif .webp .avif` | image grid + viewer (keyboard nav, click to zoom) |
+| `.jpg .jpeg .png .gif .webp .avif` | image grid and viewer with keyboard navigation and original downloads |
 | `.mp3 .wav .ogg .flac .m4a .mp2` | inline audio players |
 | `.mp4 .webm .mov .avi .mpg .mpeg` | inline video players |
 | `.txt .md` | escaped text viewer pages |
 | code files (`.ts .js .py .c .cpp .java` …) | escaped code viewer pages |
 | `.zip .tar.gz .7z` … | download links |
+
+In the photo viewer, use Left and Right to change photos. If the original is
+larger than the viewing area, select a detail to enlarge it or use **Zoom in**
+to start in the center. Scroll or use the arrow keys to pan. Escape fits the
+photo first, then returns to the folder.
 
 Dotfile conventions (same spirit as the 2001 original, extended slightly):
 
