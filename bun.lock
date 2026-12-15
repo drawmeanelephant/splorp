@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "blorpscript",
+      "name": "splorp",
       "dependencies": {
         "sharp": "0.35.6",
       },

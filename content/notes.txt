@@ -1,4 +1,4 @@
-BlorpScript 2.0 notes
+Splorp notes
 
 This is a plain text file rendered cleanly in the browser with full HTML escaping.
 Original BlorpScript (v1.7.12, 2001) rendered .txt files raw without escaping.

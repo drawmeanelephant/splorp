@@ -113,7 +113,7 @@ function renderLayout(opts: {
   <footer class="site-footer">
     <span>${escapeHtml(opts.config.copyright)}</span>
     <span class="footer-sep">·</span>
-    <span>BlorpScript 2.0</span>
+    <span>Splorp</span>
   </footer>
   <script src="/_assets/app.js" defer></script>
 </body>
@@ -729,10 +729,13 @@ export function renderClientScript(): string {
     list.appendChild(li);
   }
 
+  let turnstileWidgetId = null;
   function renderTurnstileWhenReady(attempt) {
     if (!siteKey) return;
     if (window.turnstile) {
-      window.turnstile.render(turnstileSlot, { sitekey: siteKey });
+      if (turnstileWidgetId === null) {
+        turnstileWidgetId = window.turnstile.render(turnstileSlot, { sitekey: siteKey });
+      }
     } else if (attempt < 100) {
       setTimeout(() => renderTurnstileWhenReady(attempt + 1), 100);
     }
@@ -774,6 +777,12 @@ export function renderClientScript(): string {
       status.textContent = "Comment added.";
     } catch {
       status.textContent = "Network error.";
+    } finally {
+      // Turnstile tokens are single-use: reset the widget after every
+      // submission so the next attempt obtains a fresh token.
+      if (window.turnstile && turnstileWidgetId !== null) {
+        window.turnstile.reset(turnstileWidgetId);
+      }
     }
   });
 })();

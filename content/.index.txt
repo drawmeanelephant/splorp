@@ -1,4 +1,4 @@
-Welcome to BlorpScript 2.0
+Welcome to Splorp
 Drop folders, photos, audio, video, text, code, or archives into content/ and push to GitHub.
 Dotfile conventions still work:
   .index.txt       -> directory title (line 1) + intro text

@@ -41,7 +41,13 @@ npm run preview    # build + serve dist/ at http://localhost:8787
 
 `npm run preview` uses a small dependency-free Node server ([src/preview.ts](src/preview.ts)) with Range-request support, so you can verify video seeking locally.
 
-You can also use `npm run dev` (wrangler dev, closer to production semantics including the D1 binding) — note wrangler requires real Node.js and does not work under Bun.
+You can also use `npm run dev` (wrangler dev, closer to production semantics including the D1 binding) — note wrangler requires real Node.js and does not work under Bun. Before the first dev session, apply the schema to the local database (once per machine):
+
+```sh
+npx wrangler d1 migrations apply splorp-comments --local
+```
+
+Without it `/api/comments` returns 500 locally. `npm run preview` intentionally has no database — comments report themselves disabled there.
 
 Tests and typecheck:
 
@@ -81,8 +87,8 @@ npx wrangler d1 migrations apply splorp-comments --remote
 
 Comments work out of the box once D1 is migrated — anonymous, IP-masked (IPv4 /24, IPv6 prefix), duplicate- and flood-limited, with every byte of output escaped client-side. To harden posting against bots, add free [Cloudflare Turnstile](https://www.cloudflare.com/products/turnstile/):
 
-1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `splorp.config.json` (`comments.turnstileSiteKey`) and rebuild.
-2. Store the secret key: `npx wrangler secret put TURNSTILE_SECRET_KEY`
+1. Create a Turnstile widget in the Cloudflare dashboard; copy the site key into `splorp.config.json` (`comments.turnstileSiteKey`), then rebuild **and deploy** (or push and let the GitHub integration deploy).
+2. Only then store the secret key: `npx wrangler secret put TURNSTILE_SECRET_KEY` — doing it before the widget is live makes every post fail verification.
 
 To disable comments entirely, remove the `d1_databases` block from `wrangler.jsonc` (or set `comments.enabled: false` in `splorp.config.json`) — the comment UI stays hidden automatically.
 
@@ -90,7 +96,7 @@ To disable comments entirely, remove the `d1_databases` block from `wrangler.jso
 
 - **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
 - `/_raw/*` media is routed through the Worker to support HTTP Range requests (needed for video/audio seeking, especially Safari). Those requests count against the 100k Worker invocations/day free quota, as do the `GET /api/comments` calls each commentable page makes on load. Pages, thumbnails and other assets are served statically for free. 100k invocations/day is generous for a personal gallery, but on a high-traffic site you can disable comments (`comments.enabled: false` in `splorp.config.json`) to drop the per-pageview API calls.
-- Video files committed to git get slow fast past a few hundred MB — if you outgrow that, move media to R2 (10 GB free) and symlink or document externally.
+- Video files committed to git get slow fast past a few hundred MB — if you outgrow that, host oversized media externally (R2 has 10 GB free) and link to it from a `.index.txt` or text file. Symlinks escaping `content/` are intentionally skipped by the build, so external media can't be symlinked in.
 
 ## Configuration
 
@@ -98,4 +104,4 @@ All user-facing settings live in [splorp.config.json](splorp.config.json): site 
 
 ## License
 
-GPL — the original Splorp was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001), and this rewrite inherits that license.
+GPLv2 — see [LICENSE](LICENSE). The original BlorpScript was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001). Splorp is a clean-room rewrite sharing no code, but it is distributed under the same license in the original's spirit.

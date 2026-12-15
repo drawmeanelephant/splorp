@@ -105,5 +105,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, () => {
-  console.log(`BlorpScript preview listening at http://localhost:${port} (serving ${config.outDir}/)`);
+  console.log(`Splorp preview listening at http://localhost:${port} (serving ${config.outDir}/)`);
 });

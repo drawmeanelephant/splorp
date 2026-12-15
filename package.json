@@ -20,5 +20,6 @@
     "@types/node": "26.6.11",
     "typescript": "7.0.2",
     "wrangler": "4.170.0"
-  }
+  },
+  "license": "GPL-2.0-only"
 }
