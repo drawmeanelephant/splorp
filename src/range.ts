@@ -50,28 +50,32 @@ export function parseRangeHeader(header: string, size: number): RangeParse {
 
 export function sliceByteStream(
   body: ReadableStream<Uint8Array>,
-  start: number,
-  end: number,
+  { start, end }: ByteRange,
+  size: number,
 ): ReadableStream<Uint8Array> {
   let pos = 0;
+  let finalSlice: Uint8Array | undefined;
   const limit = end + 1;
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
-        if (pos >= limit) {
-          controller.terminate();
+        const chunkStart = pos;
+        pos += chunk.byteLength;
+        if (pos > size) throw new Error("Asset exceeds its declared size");
+        if (pos <= start || chunk.byteLength === 0) return;
+
+        const slice = chunk.subarray(Math.max(start - chunkStart, 0), limit - chunkStart);
+        if (limit === size && pos === size) {
+          // Don't deliver the advertised byte count until EOF confirms the suffix position.
+          finalSlice = slice;
           return;
         }
-        const chunkEnd = pos + chunk.byteLength;
-        if (chunkEnd <= start) {
-          pos = chunkEnd;
-          return;
-        }
-        const sliceStart = Math.max(start - pos, 0);
-        const sliceEnd = Math.min(limit - pos, chunk.byteLength);
-        pos = chunkEnd;
-        controller.enqueue(chunk.subarray(sliceStart, sliceEnd));
+        controller.enqueue(slice);
         if (pos >= limit) controller.terminate();
+      },
+      flush(controller) {
+        if (pos < limit) throw new Error("Asset ended before the requested range was complete");
+        if (finalSlice) controller.enqueue(finalSlice);
       },
     }),
   );
