@@ -44,6 +44,10 @@ on their repository-relative path. The artwork uses the configured theme and
 is cached like thumbnails. See [assets/identity](assets/identity) for the
 identity kit and provenance.
 
+Open the [Splorpmark graphic standards manual](docs/identity.html) locally for
+clear space, minimum sizes, and downloadable artwork. The manual is separate
+from the generated gallery.
+
 Files and directories starting with `.` are never served. Symlinks escaping `content/` are skipped.
 
 **Treat `content/` as a public export.** Supported files are copied verbatim and offered as downloads, including archives, code, SQL, configuration, and any embedded photo metadata. Review files before committing them. Player codec support depends on the browser.
