@@ -8,7 +8,7 @@ Before the first deploy, confirm that `wrangler.jsonc` has no `database_id`. Rec
 
 Look for a new `splorp-comments` database and `COMMENTS_DB` bound to that database. Save the Wrangler version and creation and binding evidence. An existing database or a binding alone does not prove creation. If you cannot confirm the binding and account, stop before any writes.
 
-## 2. Apply the remote migration
+## 2. Apply pending D1 migrations
 
 From the deployed revision, inspect the pending migrations.
 
@@ -16,7 +16,7 @@ From the deployed revision, inspect the pending migrations.
 npx wrangler d1 migrations list splorp-comments --remote
 ```
 
-If only `0001_comments.sql` is pending, apply it and check again.
+Compare the list with [migrations](migrations/) in the deployed revision. A new database should list every migration, starting with `0001_comments.sql`. Stop if the list differs from what you expect. Review the SQL before you apply the pending migrations and check again.
 
 ```sh
 npx wrangler d1 migrations apply splorp-comments --remote
@@ -33,7 +33,7 @@ Set `BASE` to the deployed HTTPS origin without a trailing slash. Pick a comment
 curl -siG "$BASE/api/comments" --data-urlencode 'target=demo/neon-grid.png'
 ```
 
-Expect `200` with `{"enabled":true,"comments":[]}`. Watch the browser's Network panel as you submit these bodies through the form on the same page. Stay on one network with no intervening posts. If Turnstile is active, complete a fresh challenge for each attempt.
+Expect `200` with `{"enabled":true,"comments":[]}`. Use a test network that hasn't posted anywhere in the gallery in the past hour. Watch the browser's Network panel as you submit these bodies through the form on the same page. Stay on that network with no intervening posts. If Turnstile is active, complete a fresh challenge for each attempt.
 
 | Body, in order | Expected POST status |
 | --- | --- |
@@ -42,7 +42,7 @@ Expect `200` with `{"enabled":true,"comments":[]}`. Watch the browser's Network 
 | `check B`, then `check C` | `201` each |
 | `check D` | `429` |
 
-Repeat the GET. Save the status sequence and the three returned IDs and bodies in order. The limit counts the last three comments on that target from the same IPv4 `/24` or IPv6 `/48`. Waiting does not reset it.
+Repeat the GET. Save the status sequence and the three returned IDs and bodies in order. The per-target limit applies when all three most recent comments on that target came from the same IPv4 `/24` or IPv6 `/48`. Waiting does not reset this limit.
 
 ## 4. Seek in Safari
 
