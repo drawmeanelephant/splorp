@@ -1,6 +1,6 @@
 import type { BlorpConfig, ThemeConfig } from "./config.ts";
 import { encodePathSegments, formatBytes, stripExtension, type DirectoryNode, type FileEntry } from "./files.ts";
-import { fileKindIcon, identityUrl, renderBrandMark, renderIcon } from "./identity.ts";
+import { fileKindIcon, identityUrl, renderBrandMark, renderIcon, renderSignal } from "./identity.ts";
 
 export interface ThumbInfo {
   url: string;
@@ -90,6 +90,7 @@ function renderLayout(opts: {
   bodyHtml: string;
   includeTurnstile?: boolean;
 }): string {
+  const { branding } = opts.config;
   const turnstileScript =
     opts.includeTurnstile && opts.config.comments.enabled && opts.config.comments.turnstileSiteKey
       ? `<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
@@ -101,27 +102,23 @@ function renderLayout(opts: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(opts.pageTitle)}</title>
-  <link rel="icon" href="${identityUrl("marks/favicon.svg")}" type="image/svg+xml">
+  ${branding ? `<link rel="icon" href="${identityUrl("marks/favicon.svg")}" type="image/svg+xml">` : ""}
   <link rel="stylesheet" href="/_assets/style.css">
   ${turnstileScript}
 </head>
 <body>
   <header class="site-header">
-    <a class="site-brand" href="/">${renderBrandMark()}<span>${escapeHtml(opts.config.siteName)}</span></a>
-    <span class="site-tagline">Files in. Internet out.</span>
+    <a class="site-brand" href="/">${branding ? renderBrandMark() : ""}<span>${escapeHtml(opts.config.siteName)}</span></a>
+    ${branding ? `<span class="site-tagline">Files in. Internet out.</span>` : ""}
   </header>
   <main class="container">
     ${opts.bodyHtml}
   </main>
   <footer class="site-footer">
-    <a class="splorp-stamp" href="https://splorp.filed.fyi/" target="_blank" rel="noopener">
+    <span>${escapeHtml(opts.config.copyright)}</span>
+    ${branding ? `<a class="splorp-stamp" href="https://splorp.filed.fyi/" target="_blank" rel="noopener">
       <img src="${identityUrl("marks/splorpstamp.svg")}" width="320" height="82" alt="This media has been Splorped." loading="lazy">
-    </a>
-    <div class="site-footer-meta">
-      <span>${escapeHtml(opts.config.copyright)}</span>
-      <span class="footer-sep">·</span>
-      <span>Splorp</span>
-    </div>
+    </a>` : ""}
   </footer>
   <script src="/_assets/app.js" defer></script>
 </body>
@@ -140,25 +137,25 @@ export function renderDirectoryPage(opts: {
   const pageTitle = `${config.siteName} - ${dir.relPath || config.defaultRootTitle}`;
 
   const sections: string[] = [];
-
-  sections.push(`
-<section class="panel intro">
-  ${renderBreadcrumbs(config.siteName, dir.relPath, false)}
-  <h1>${escapeHtml(heading)}</h1>
-  ${dir.indexText?.body ? `<pre class="dir-note">${escapeHtml(dir.indexText.body)}</pre>` : ""}
-</section>`);
+  const links: string[] = [];
+  function collection(name: "Folders" | "Images" | "Audio" | "Video" | "Files", count: number, html: string) {
+    const id = name.toLowerCase();
+    links.push(`<a href="#${id}">${name} <span>${count}</span></a>`);
+    sections.push(`<section class="collection" id="${id}"><h2>${name}</h2>${html}</section>`);
+  }
 
   if (dir.subdirs.length > 0) {
     const cards = dir.subdirs
       .map((sub) => {
         const thumb = dirThumbs.get(sub.relPath);
         const imgTag = thumb
-          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="${escapeHtml(sub.name)}" loading="lazy">`
+          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="" loading="lazy">`
           : `<div class="folder-icon">${renderIcon("folder")}</div>`;
-        return `<a class="card dir-card" href="${dirHref(sub.relPath)}">${imgTag}<span class="card-label">${escapeHtml(sub.name)}/</span></a>`;
+        const title = sub.indexText?.title;
+        return `<a class="card dir-card" href="${dirHref(sub.relPath)}">${imgTag}<span class="card-label">${escapeHtml(title || sub.name)}${title ? `<small>${escapeHtml(sub.name)}/</small>` : "/"}</span><span aria-hidden="true">&rarr;</span></a>`;
       })
       .join("\n");
-    sections.push(`<section class="panel"><div class="grid dir-grid">${cards}</div></section>`);
+    collection("Folders", dir.subdirs.length, `<div class="grid dir-grid">${cards}</div>`);
   }
 
   if (dir.images.length > 0) {
@@ -167,14 +164,14 @@ export function renderDirectoryPage(opts: {
         const label = img.meta?.title || stripExtension(img.name);
         const thumb = imageThumbs.get(img.relPath);
         const media = thumb
-          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="${escapeHtml(label)}" loading="lazy">`
+          ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="" loading="lazy">`
           : config.thumbnails.enabled
-            ? `<img src="${rawHref(img.relPath)}" alt="${escapeHtml(label)}" loading="lazy">`
+            ? `<img src="${rawHref(img.relPath)}" alt="" loading="lazy">`
             : "";
         return `<a class="card img-card" href="${viewHref(img.relPath)}">${media}<span class="card-label">${escapeHtml(label)}</span></a>`;
       })
       .join("\n");
-    sections.push(`<section class="panel"><div class="grid img-grid">${cards}</div></section>`);
+    collection("Images", dir.images.length, `<div class="grid img-grid">${cards}</div>`);
   }
 
   if (dir.audio.length > 0) {
@@ -191,7 +188,7 @@ export function renderDirectoryPage(opts: {
 </li>`,
       )
       .join("\n");
-    sections.push(`<section class="panel"><ul class="media-list">${rows}</ul></section>`);
+    collection("Audio", dir.audio.length, `<ul class="media-list">${rows}</ul>`);
   }
 
   if (dir.video.length > 0) {
@@ -208,7 +205,7 @@ export function renderDirectoryPage(opts: {
 </li>`,
       )
       .join("\n");
-    sections.push(`<section class="panel"><ul class="media-list">${rows}</ul></section>`);
+    collection("Video", dir.video.length, `<ul class="media-list">${rows}</ul>`);
   }
 
   const fileRows: string[] = [];
@@ -229,16 +226,18 @@ export function renderDirectoryPage(opts: {
   }
 
   if (fileRows.length > 0) {
-    sections.push(`<section class="panel"><ul class="file-list">${fileRows.join("\n")}</ul></section>`);
+    collection("Files", fileRows.length, `<ul class="file-list">${fileRows.join("\n")}</ul>`);
   }
 
-  if (
-    dir.subdirs.length === 0 &&
-    dir.images.length === 0 &&
-    dir.audio.length === 0 &&
-    dir.video.length === 0 &&
-    fileRows.length === 0
-  ) {
+  sections.unshift(`
+<section class="panel intro">
+  ${dir.relPath ? renderBreadcrumbs(config.siteName, dir.relPath, false) : ""}
+  <div class="headline"><h1>${escapeHtml(heading)}</h1>${config.branding ? renderSignal() : ""}</div>
+  ${dir.indexText?.body ? `<pre class="dir-note">${escapeHtml(dir.indexText.body)}</pre>` : ""}
+  ${links.length > 1 ? `<nav class="jump" aria-label="On this page">${links.join("")}</nav>` : ""}
+</section>`);
+
+  if (!links.length) {
     sections.push(`<section class="panel empty-note">This directory is empty.</section>`);
   }
 
@@ -286,14 +285,14 @@ export function renderImagePage(opts: {
 <section class="panel viewer" data-back-href="${dirHref(dir.relPath)}">
   ${renderBreadcrumbs(config.siteName, dir.relPath, true)}
   ${navBar}
-  ${image.meta?.body ? `<p class="image-caption">${escapeHtml(image.meta.body).replace(/\n/g, "<br>")}</p>` : ""}
   <figure class="viewer-stage">
     <img class="viewer-img" src="${rawHref(image.relPath)}" alt="${escapeHtml(title)}">
+    ${image.meta?.body ? `<figcaption class="image-caption">${escapeHtml(image.meta.body).replace(/\n/g, "<br>")}</figcaption>` : ""}
   </figure>
-  ${navBar}
   <div class="viewer-meta">
     <a href="${rawHref(image.relPath)}" target="_blank" rel="noopener">Full resolution (${formatBytes(image.size)})</a>
-    <span class="hint">Keys: &larr; / &rarr; navigate, Esc back, click image to zoom</span>
+    <button type="button" class="nav-btn zoom" hidden aria-pressed="false">Zoom</button>
+    <a href="${rawHref(image.relPath)}" download>${renderIcon("download")} Download original</a>
   </div>
 </section>
 ${renderCommentsSection(config, image.relPath)}`;
@@ -341,15 +340,24 @@ export function renderNotFoundPage(config: BlorpConfig): string {
     pageTitle: `${config.siteName} - Not Found`,
     bodyHtml: `
 <section class="panel intro not-found">
-  <img class="not-found-ident" src="${identityUrl("motion/ident.svg")}" width="640" height="360" alt="Splorp broadcast ident">
+  ${config.branding ? `<img class="not-found-ident" src="${identityUrl("motion/ident.svg")}" width="640" height="360" alt="Splorp broadcast ident">` : ""}
   <h1>Not Found</h1>
   <p>That page or file does not exist. <a href="/">Return to ${escapeHtml(config.siteName)}</a>.</p>
 </section>`,
   });
 }
 
-export function renderStylesheet(theme: ThemeConfig): string {
-  return `:root {
+export function renderStylesheet(theme: ThemeConfig, branding: boolean): string {
+  const font = branding ? `@font-face {
+  font-family: Splorptype;
+  src: url("${identityUrl("fonts/Splorptype-Regular.woff2")}") format("woff2");
+  font-display: swap;
+}` : "";
+  return `${font}
+:root {
+  --sans: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  --mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  --display: ${branding ? "Splorptype, " : ""}var(--sans);
   --bg: ${theme.bg};
   --surface: ${theme.surface};
   --surface-hover: ${theme.surfaceHover};
@@ -367,10 +375,10 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: radial-gradient(ellipse 85% 520px at 85% 0, var(--surface), transparent), var(--bg);
   color: var(--text);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 14px;
+  font-family: var(--sans);
+  overflow-wrap: anywhere;
   line-height: 1.55;
 }
 
@@ -383,20 +391,24 @@ a:hover {
   text-decoration: underline;
 }
 
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; }
+.site-header, .container, .site-footer {
+  width: min(1180px, 90%);
+  margin-inline: auto;
+}
 .site-header {
   display: flex;
-  flex-direction: column;
+  justify-content: space-between;
   align-items: center;
-  gap: 0.35rem;
-  padding: 1.25rem 1rem 0.5rem;
+  gap: 1rem;
+  padding-block: 1.25rem;
+  border-bottom: 1px solid var(--border);
 }
 .site-brand {
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
-  font-size: 1.1rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font: 1.5rem/1.35 var(--display);
 }
 .site-brand-mark {
   width: 34px;
@@ -406,37 +418,80 @@ a:hover {
 }
 .site-tagline {
   color: var(--muted);
-  font-size: 0.75rem;
+  font: 0.75rem/1.6 var(--mono);
+  text-align: right;
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 .container {
-  width: min(1100px, 94vw);
-  margin: 0.5rem auto 2rem;
+  margin-block: clamp(1.5rem, 4vw, 3.5rem) 4rem;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: clamp(2rem, 4vw, 3.5rem);
   flex: 1;
 }
 
-.panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1rem 1.25rem;
+.headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3%;
 }
-
-.intro { text-align: center; }
+.signal { width: 32%; flex: none; color: var(--accent); }
+.not-found { text-align: center; }
 .intro h1 {
-  margin: 0.5rem 0 0.25rem;
-  font-size: 1.5rem;
+  margin: 0;
+  font: ${branding ? "400" : "700"} clamp(2rem, 6.5vw, 5.5rem)/1.24 var(--display);
+  text-wrap: balance;
+}
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+.jump a {
+  padding: 0.6rem 1rem;
+  border-radius: 2rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.jump span {
+  margin-left: 0.4rem;
+  color: var(--accent);
+  font: 0.85rem var(--mono);
+}
+.jump a:hover, .nav-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.collection { scroll-margin-top: 1rem; }
+.collection h2, .comments h2 {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  font: 600 0.8rem/1.5 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+.collection h2::after, .comments h2::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
 }
 
 .breadcrumbs {
-  font-size: 0.9rem;
+  font: 0.9rem/1.6 var(--mono);
+  margin-bottom: 1rem;
   color: var(--muted);
-  text-align: center;
+  text-align: left;
   word-break: break-word;
 }
 .breadcrumbs .sep {
@@ -445,51 +500,80 @@ a:hover {
 }
 
 .dir-note {
-  margin: 0.9rem auto 0;
+  margin: 1rem 0 0;
   text-align: left;
   white-space: pre-wrap;
   word-break: break-word;
   max-width: 78ch;
   color: var(--text);
-  font-family: inherit;
+  font: clamp(0.83rem, 1.2vw, 1rem)/1.75 var(--mono);
 }
 
 .grid {
   display: grid;
-  gap: 0.85rem;
+  gap: 1.25rem;
 }
 .dir-grid {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
 }
 .img-grid {
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  align-items: end;
 }
 
 .card {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: rgba(0, 0, 0, 0.18);
-  text-align: center;
-  transition: background 120ms ease, border-color 120ms ease;
+  color: var(--text);
+  font-weight: 600;
+  gap: 0.7rem;
 }
+.dir-card {
+  align-items: center;
+  gap: clamp(0.75rem, 2vw, 1.6rem);
+  padding: 0.65rem 1.4rem 0.65rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  background: linear-gradient(120deg, var(--surface-hover), var(--surface) 65%);
+  font-size: clamp(1.15rem, 2vw, 1.65rem);
+}
+.dir-card small {
+  display: block;
+  color: var(--muted);
+  font: 0.85rem/1.7 var(--mono);
+}
+.dir-card > span:last-child {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 1.75rem;
+}
+.dir-card img, .folder-icon {
+  width: min(36%, 15rem);
+  flex: none;
+  aspect-ratio: 16/10;
+  height: auto;
+  object-fit: cover;
+  border-radius: 0.8rem;
+}
+.img-card { flex-direction: column; }
 .card:hover {
-  background: var(--surface-hover);
   border-color: var(--accent);
   text-decoration: none;
 }
-.card img {
-  max-width: 100%;
-  max-height: 180px;
-  width: auto;
+.img-card img {
+  width: 100%;
   height: auto;
-  border-radius: 3px;
+  max-height: 24rem;
+  border-radius: 0.7rem;
   object-fit: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card { transition: transform 180ms ease, border-color 180ms ease; }
+  .card:hover { transform: translateY(-3px); }
+}
+@media (max-width: 42rem) {
+  .signal { display: none; }
+  .site-tagline { max-width: 9rem; font-size: 0.65rem; }
+  .intro h1 { font-size: clamp(1.85rem, 9vw, 3.5rem); }
 }
 .folder-icon {
   display: grid;
@@ -501,10 +585,6 @@ a:hover {
   width: 54px;
   height: 54px;
   opacity: 0.8;
-}
-.card-label {
-  font-size: 0.9rem;
-  word-break: break-word;
 }
 
 .media-list, .file-list {
@@ -521,12 +601,13 @@ a:hover {
   flex-direction: column;
   gap: 0.4rem;
 }
-.media-meta {
+.media-meta, .file-list li {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
 }
+.file-list li { padding-block: 0.45rem; }
 .media-item audio {
   width: 100%;
   max-width: 520px;
@@ -562,6 +643,8 @@ a:hover {
   height: 1em;
 }
 .size {
+  margin-left: auto;
+  font-family: var(--mono);
   color: var(--muted);
   font-size: 0.85rem;
 }
@@ -577,15 +660,17 @@ a:hover {
 }
 .viewer-pos {
   flex: 1;
-  min-width: 180px;
+  min-width: 0;
 }
-.nav-btn {
+.nav-btn:not([hidden]) {
   display: inline-block;
-  padding: 0.3rem 0.7rem;
+  padding: 0.65rem 0.85rem;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.25);
+  border-radius: 2rem;
+  background: var(--surface);
 }
+.zoom { color: var(--accent); cursor: pointer; font: inherit; }
+.zoom[aria-pressed="true"] { border-color: var(--accent); }
 .nav-btn.disabled {
   opacity: 0.35;
   pointer-events: none;
@@ -652,11 +737,6 @@ a:hover {
   line-height: 1.45;
 }
 
-.comments h2 {
-  margin: 0 0 0.75rem;
-  font-size: 1rem;
-  color: var(--muted);
-}
 .comment-list {
   list-style: none;
   margin: 0 0 0.85rem;
@@ -719,17 +799,18 @@ a:hover {
 
 .site-footer {
   display: flex;
-  flex-direction: column;
+  border-top: 1px solid var(--border);
+  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.65rem;
-  padding: 1.25rem 1rem;
-  font-size: 0.8rem;
+  padding: 1.5rem 0;
+  font: 0.8rem/1.6 var(--mono);
   color: var(--muted);
 }
-.footer-sep { margin: 0 0.4rem; }
 .splorp-stamp {
   display: inline-block;
-  width: min(100%, 320px);
+  width: min(100%, 155px);
   border-radius: 5px;
 }
 .splorp-stamp:hover {
@@ -773,8 +854,12 @@ export function renderClientScript(): string {
   }
 
   const img = document.querySelector(".viewer-img");
-  if (img) {
-    img.addEventListener("click", () => img.classList.toggle("zoomed"));
+  const zoom = document.querySelector(".zoom");
+  if (img && zoom) {
+    zoom.hidden = false;
+    const toggleZoom = () => zoom.setAttribute("aria-pressed", String(img.classList.toggle("zoomed")));
+    img.addEventListener("click", toggleZoom);
+    zoom.addEventListener("click", toggleZoom);
   }
 
   const section = document.querySelector("[data-comments-target]");

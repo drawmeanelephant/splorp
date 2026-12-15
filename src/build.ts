@@ -127,11 +127,11 @@ export async function buildSite(
   await rm(outDir, { recursive: true, force: true });
   await mkdir(path.join(outDir, "_assets"), { recursive: true });
 
-  await writeFile(path.join(outDir, "_assets", "style.css"), renderStylesheet(config.theme), "utf8");
+  await writeFile(path.join(outDir, "_assets", "style.css"), renderStylesheet(config.theme, config.branding), "utf8");
   await writeFile(path.join(outDir, "_assets", "app.js"), renderClientScript(), "utf8");
   await writeFile(path.join(outDir, "404.html"), renderNotFoundPage(config), "utf8");
   await writeFile(path.join(outDir, "_headers"), HEADERS_FILE, "utf8");
-  await copyIdentityAssets(rootDir, outDir);
+  if (config.branding) await copyIdentityAssets(rootDir, outDir);
 
   const tree = await scanTree(contentRoot);
 

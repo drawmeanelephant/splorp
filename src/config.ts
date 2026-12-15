@@ -25,6 +25,7 @@ export interface CommentsConfig {
 }
 
 export interface BlorpConfig {
+  branding: boolean;
   siteName: string;
   defaultRootTitle: string;
   contentDir: string;
@@ -36,6 +37,7 @@ export interface BlorpConfig {
 }
 
 export const DEFAULT_CONFIG: BlorpConfig = {
+  branding: true,
   siteName: "MySite",
   defaultRootTitle: "Welcome",
   contentDir: "content",
@@ -101,6 +103,7 @@ export async function loadConfig(rootDir: string, configFile = "splorp.config.js
   >;
 
   return {
+    branding: typeof raw.branding === "boolean" ? raw.branding : DEFAULT_CONFIG.branding,
     siteName: typeof raw.siteName === "string" && raw.siteName.trim() ? raw.siteName.trim() : DEFAULT_CONFIG.siteName,
     defaultRootTitle:
       typeof raw.defaultRootTitle === "string" && raw.defaultRootTitle.trim()

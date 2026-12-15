@@ -10,6 +10,9 @@ mark silhouette, droplets, and wordmark proportions intact when editing.
 
 Contents:
 
+- `fonts/`: Splorptype Regular 0.130 from Splorp Type & Signal, commit
+  `d62050c`. The font is separate from the original kit and ships under
+  [SIL OFL 1.1](fonts/OFL.txt). Update the WOFF2 and license together.
 - `marks/`: favicon, primary mark, one-ink variants, wordmark, lockup, and
   optional Splorpstamp attribution.
 - `icons/`: 32px line glyphs and the original symbol sprite. The build uses a

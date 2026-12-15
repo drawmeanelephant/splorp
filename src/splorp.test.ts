@@ -64,6 +64,7 @@ describe("buildSite", () => {
       await writeFile(path.join(contentDir, "hello.ts"), "export const x = 1 < 2;\n", "utf8");
       await writeFile(path.join(contentDir, "archive.tar.gz"), "fake-archive-bytes", "utf8");
       await writeFile(path.join(contentDir, "clip.mp3"), "fake-mp3", "utf8");
+      await writeFile(path.join(contentDir, "album", ".index.txt"), "Tape <A>");
 
       await makePng(path.join(contentDir, "album", ".dir.png"), 400, 300, 80, 10, 120);
       await makePng(path.join(contentDir, "album", "01.png"), 640, 480, 0, 223, 32);
@@ -94,6 +95,12 @@ describe("buildSite", () => {
       assert.ok(!rootHtml.includes("<script>alert(1)</script>"));
       assert.ok(rootHtml.includes("/album/"));
       assert.ok(rootHtml.includes("/_thumbs/album/_dir.webp"));
+      assert.ok(rootHtml.includes("Tape &lt;A&gt;"));
+      assert.ok(!rootHtml.includes('href="#images"'));
+      for (const group of ["folders", "audio", "files"]) {
+        assert.ok(rootHtml.includes(`href="#${group}"`));
+        assert.ok(rootHtml.includes(`id="${group}"`));
+      }
       assert.ok(rootHtml.includes('data-comments-target=".index"'));
       assert.ok(rootHtml.includes("archive.tar.gz"));
       assert.ok(rootHtml.includes("<audio controls"));
@@ -722,7 +729,7 @@ describe("comments enabled/disabled enforcement", () => {
 });
 
 describe("identity assets", () => {
-  it("copies the real repo identity kit into the build", async () => {
+  it("drops the factory assets and attribution when the publisher switches branding off", async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), "splorp-identity-"));
     try {
       const projectDir = path.join(tmp, "site");
@@ -742,6 +749,18 @@ describe("identity assets", () => {
       assert.ok(copied.includes("Splorp favicon"));
       const notFound = await readFile(path.join(projectDir, "dist", "404.html"), "utf8");
       assert.ok(notFound.includes("/_assets/identity/motion/ident.svg"));
+      await writeFile(path.join(projectDir, "splorp.config.json"), JSON.stringify({
+        siteName: "Radio & Tape",
+        branding: false,
+      }));
+      await buildSite(projectDir, { quiet: true });
+      const output = path.join(projectDir, "dist");
+      for (const file of ["index.html", "404.html", "_assets/style.css"]) {
+        const page = await readFile(path.join(output, file), "utf8");
+        assert.doesNotMatch(page, /_assets\/identity\/|splorp\.filed\.fyi|Files in\. Internet out\.|Splorptype|class="site-brand-mark"/);
+        if (file.endsWith(".html")) assert.ok(page.includes("Radio &amp; Tape"));
+      }
+      await assert.rejects(readFile(path.join(output, "_assets/identity/marks/favicon.svg")), { code: "ENOENT" });
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

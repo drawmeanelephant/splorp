@@ -138,6 +138,11 @@ To disable comments entirely, remove the `d1_databases` block from `wrangler.jso
 
 All user-facing settings live in [splorp.config.json](splorp.config.json): site name, theme colors, thumbnail dimensions, copyright line, comments toggle. No TypeScript knowledge needed.
 
+Set `"branding": false` and rebuild to omit the Splorp mark, tagline, stamp,
+favicon, broadcast artwork and display font. Your site name, colors, media
+icons and generated directory covers still work. The default theme serves
+Splorptype locally with its [font license](assets/identity/fonts/OFL.txt).
+
 ## Contributing and security
 
 Changes go through pull requests with CI. Agent-authored changes need the same

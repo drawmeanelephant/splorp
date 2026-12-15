@@ -94,6 +94,14 @@ export function renderBrandMark(className = "site-brand-mark"): string {
   return `<svg class="${className}" viewBox="0 0 104 96" role="img" aria-label="Splorp" focusable="false"><title>Splorp</title><path d="M12 28 Q12 23 17 23 H35 L44 32 H85 Q90 32 90 37 V78 Q90 84 84 84 H18 Q12 84 12 78Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round"/><path d="M24 59 C15 51 20 39 31 40 C34 26 47 24 54 37 C65 23 82 29 80 43 C96 46 96 61 82 67 C80 80 62 80 54 70 C43 85 27 78 30 67 C24 66 21 63 24 59Z" fill="currentColor"/><circle cx="83" cy="14" r="5" fill="currentColor"/><circle cx="94" cy="22" r="2.6" fill="currentColor"/></svg>`;
 }
 
+export function renderSignal(): string {
+  const lines = Array.from({ length: 24 }, (_, i) => {
+    const y = 94 + i;
+    return `<path d="M0 ${y} C80 ${y} 80 ${20 + i * 6} 146 ${44 + i * 5} S220 ${238 - i * 9} 280 ${100 - i * 3} S360 ${y} 440 ${y}"/>`;
+  });
+  return `<svg class="signal" aria-hidden="true" viewBox="0 0 440 210" fill="none" stroke="currentColor">${lines.join("")}</svg>`;
+}
+
 export function fileKindIcon(kind: string): IconName {
   switch (kind) {
     case "image":
