@@ -94,6 +94,30 @@ Comments are anonymous. The gallery masks IP addresses and escapes comment text 
 
 To disable comments entirely, remove the `d1_databases` block from `wrangler.jsonc` (or set `comments.enabled: false` in `splorp.config.json`) — the comment UI stays hidden automatically.
 
+#### Remove a comment
+
+`--remote` targets the live D1 database, not your local copy. Check your Cloudflare account before you start.
+
+1. Find the comment by its target, timestamp, and text. For older comments, increase `OFFSET` by 20 at a time.
+
+   ```sh
+   npx wrangler d1 execute splorp-comments --remote --json --command 'SELECT id, target, created_at, body FROM comments ORDER BY id DESC LIMIT 20 OFFSET 0;'
+   ```
+
+2. Preview the row. Replace `NULL` with the numeric `id` only, never the target or comment text.
+
+   ```sh
+   npx wrangler d1 execute splorp-comments --remote --json --command 'SELECT id, target, created_at, body FROM comments WHERE id = NULL;'
+   ```
+
+3. **Stop unless the preview shows exactly the comment you intend to delete.** Replace `NULL` with the same ID to delete that row. As written, the command deletes nothing.
+
+   ```sh
+   npx wrangler d1 execute splorp-comments --remote --command 'DELETE FROM comments WHERE id = NULL;'
+   ```
+
+4. Rerun the preview with the same ID. Check that `results` is empty.
+
 ## Limits worth knowing (free tier)
 
 - **25 MiB max per file**, 20,000 files per deploy — the build fails early with a clear error if you exceed these.
