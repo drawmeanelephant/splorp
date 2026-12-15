@@ -1,0 +1,8 @@
+# Every change needs the owner's review, including workflow and deploy config.
+* @drawmeanelephant
+
+/.github/ @drawmeanelephant
+/wrangler.jsonc @drawmeanelephant
+/migrations/ @drawmeanelephant
+/AGENTS.md @drawmeanelephant
+/SECURITY.md @drawmeanelephant

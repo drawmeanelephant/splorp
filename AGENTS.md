@@ -33,6 +33,11 @@ path just because a package's README assumes Node.
 Before finishing any change, run all three checks:
 `bun test`, `bun run typecheck`, and `bun run build`.
 
+CI also runs `bun audit --audit-level=high`. GitHub's dependency graph does not
+yet ingest `bun.lock`, so Dependabot alerts and dependency-review can miss
+transitive advisories. Treat `bun audit` as the required supply-chain check
+and fix or override the advisory; never add an ignore list to make it pass.
+
 If `npm` on a machine is a Bun shim, `npm test` may fail because the script is
 named for Bun's runner. Use `bun` directly; this is a machine issue, not a repo
 issue.
@@ -66,9 +71,19 @@ issue.
 
 ## Git workflow
 
-- Work on a branch; do not commit directly to `main`. This repo's history uses
-  squash-merged PRs.
+This is a public repository. Treat a PR as the review and audit boundary, not
+as a formality.
+
+- Never push to `main`. Create a branch, open a PR, and let CI run.
+- Agents do not merge PRs, dismiss reviews, bypass required checks, or
+  force-push. A human maintainer reviews and merges agent work.
 - Keep changes small and focused. Add tests for new behaviour and bug fixes.
+- `CODEOWNERS` designates maintainer review for workflows, deploy config,
+  migrations, and agent instructions.
+- Keep CI credential-free. Do not add Cloudflare deploy tokens to Actions
+  without a protected environment and human approval on production deploys.
+- If a supply-chain fix needs an `overrides` entry in `package.json`, remove
+  it once the upstream dependency range includes the fixed version.
 - `origin/t3/qualify-splorp-architecture` is an unmerged, divergent rewrite
   with a different feature set. Do not merge it or cherry-pick blindly; decide
   explicitly whether to replace `main` with it or delete the branch.

@@ -133,6 +133,12 @@ To disable comments entirely, remove the `d1_databases` block from `wrangler.jso
 
 All user-facing settings live in [splorp.config.json](splorp.config.json): site name, theme colors, thumbnail dimensions, copyright line, comments toggle. No TypeScript knowledge needed.
 
+## Contributing and security
+
+Changes go through pull requests with CI. Agent-authored changes need the same
+review as any other change. See [AGENTS.md](AGENTS.md) for repo rules and
+[SECURITY.md](SECURITY.md) for private vulnerability reporting.
+
 ## License
 
 GPLv2 — see [LICENSE](LICENSE). The original BlorpScript was distributed under the GNU General Public License by Justin Frankel (copyright 2000–2001). Splorp is a clean-room rewrite sharing no code, but it is distributed under the same license in the original's spirit.

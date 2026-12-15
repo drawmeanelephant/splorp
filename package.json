@@ -24,5 +24,8 @@
     "@types/bun": "1.4.5",
     "wrangler": "4.170.0"
   },
-  "license": "GPL-2.0-only"
+  "license": "GPL-2.0-only",
+  "overrides": {
+    "ws": "8.23.0"
+  }
 }
