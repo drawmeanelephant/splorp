@@ -1,8 +1,9 @@
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.ts";
-import { scanTree, type DirectoryNode, type FileEntry } from "./files.ts";
+import { IDENTITY_ASSET_DIR, IDENTITY_URL_BASE } from "./identity.ts";
+import { encodePathSegments, scanTree, type DirectoryNode, type FileEntry } from "./files.ts";
 import {
   dirThumbHref,
   renderClientScript,
@@ -14,6 +15,7 @@ import {
   thumbHref,
   type ThumbInfo,
 } from "./templates.ts";
+import { writeDirectoryArt } from "./dirart.ts";
 import { generateThumbnail } from "./thumbs.ts";
 
 export interface BuildSummary {
@@ -21,8 +23,14 @@ export interface BuildSummary {
   images: number;
   thumbnailsGenerated: number;
   thumbnailsCached: number;
+  directoryArtGenerated: number;
+  directoryArtCached: number;
   filesCopied: number;
   durationMs: number;
+}
+
+function dirArtHref(relPath: string): string {
+  return `/_thumbs/${encodePathSegments(relPath)}/_dir.svg`;
 }
 
 const HEADERS_FILE = `/*
@@ -53,6 +61,30 @@ async function copyEntry(file: FileEntry, outDir: string, sizes: Record<string, 
   const dest = path.join(outDir, "_raw", ...file.relPath.split("/"));
   await mkdir(path.dirname(dest), { recursive: true });
   await copyFile(file.absPath, dest);
+}
+
+async function copyIdentityAssets(rootDir: string, outDir: string): Promise<void> {
+  const identityRoot = path.resolve(rootDir, IDENTITY_ASSET_DIR);
+  const destRoot = path.join(outDir, "_assets", path.basename(IDENTITY_URL_BASE));
+  const realRoot = await realpath(identityRoot).catch(() => null);
+  if (!realRoot) return;
+
+  const copyDir = async (sourceDir: string, destDir: string): Promise<void> => {
+    await mkdir(destDir, { recursive: true });
+    for (const entry of await readdir(sourceDir, { withFileTypes: true })) {
+      const source = path.join(sourceDir, entry.name);
+      const resolved = await realpath(source).catch(() => null);
+      if (!resolved || (resolved !== realRoot && !resolved.startsWith(realRoot + path.sep))) continue;
+      const dest = path.join(destDir, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        await copyDir(source, dest);
+      } else if ((await stat(source)).isFile()) {
+        await copyFile(source, dest);
+      }
+    }
+  };
+
+  await copyDir(realRoot, destRoot);
 }
 
 async function countFiles(dir: string): Promise<number> {
@@ -99,6 +131,7 @@ export async function buildSite(
   await writeFile(path.join(outDir, "_assets", "app.js"), renderClientScript(), "utf8");
   await writeFile(path.join(outDir, "404.html"), renderNotFoundPage(config), "utf8");
   await writeFile(path.join(outDir, "_headers"), HEADERS_FILE, "utf8");
+  await copyIdentityAssets(rootDir, outDir);
 
   const tree = await scanTree(contentRoot);
 
@@ -107,12 +140,14 @@ export async function buildSite(
   // with EISDIR/EEXIST. Comparisons are case-insensitive because the build
   // may run on case-insensitive filesystems (macOS APFS, Windows).
   const RESERVED_TOP_LEVEL = new Set(["_raw", "_view", "_thumbs", "_assets", "_headers", "_redirects", "404.html", "index.html"]);
+  const RESERVED_GENERATED_NAMES = new Set(["index.html", "_dir.svg", "_dir.webp"]);
   const checkDirNames = (d: typeof tree): string | null => {
     for (const sub of d.subdirs) {
       const lower = sub.name.toLowerCase();
-      // Every generated directory gets its own index.html, so a directory
-      // NAMED index.html collides with its parent's generated index at any depth.
-      if (lower === "index.html") return sub.relPath;
+      // Generated directory pages and thumbnails are files named index.html,
+      // _dir.svg, and _dir.webp, so directories with those names collide at
+      // any depth.
+      if (RESERVED_GENERATED_NAMES.has(lower)) return sub.relPath;
       if (!sub.relPath.includes("/") && RESERVED_TOP_LEVEL.has(lower)) return sub.relPath;
       const hit = checkDirNames(sub);
       if (hit) return hit;
@@ -140,8 +175,9 @@ export async function buildSite(
 
   const collision = checkDirNames(tree);
   if (collision) {
+    const reserved = [...RESERVED_TOP_LEVEL, ...RESERVED_GENERATED_NAMES].join(", ");
     throw new Error(
-      `Content directory "${collision}" collides with a reserved output name (${[...RESERVED_TOP_LEVEL].join(", ")}) — comparison is case-insensitive. Rename it.`,
+      `Content directory "${collision}" collides with a reserved output name (${reserved}) — comparison is case-insensitive. Rename it.`,
     );
   }
 
@@ -150,6 +186,8 @@ export async function buildSite(
     images: 0,
     thumbnailsGenerated: 0,
     thumbnailsCached: 0,
+    directoryArtGenerated: 0,
+    directoryArtCached: 0,
     filesCopied: 0,
     durationMs: 0,
   };
@@ -167,20 +205,29 @@ export async function buildSite(
     const dirThumbs = new Map<string, ThumbInfo>();
 
     for (const sub of dir.subdirs) {
-      if (sub.dirThumbAbsPath) {
-        if (config.thumbnails.enabled) {
-          const thumbOut = path.join(outDir, "_thumbs", ...sub.relPath.split("/"), "_dir.webp");
-          const generated = await generateThumbnail(sub.dirThumbAbsPath, thumbOut, cacheDir, config.thumbnails);
-          if (generated) {
-            if (generated.fromCache) summary.thumbnailsCached++;
-            else summary.thumbnailsGenerated++;
-            dirThumbs.set(sub.relPath, {
-              url: dirThumbHref(sub.relPath),
-              width: generated.width,
-              height: generated.height,
-            });
-          }
+      if (sub.dirThumbAbsPath && config.thumbnails.enabled) {
+        const thumbOut = path.join(outDir, "_thumbs", ...sub.relPath.split("/"), "_dir.webp");
+        const generated = await generateThumbnail(sub.dirThumbAbsPath, thumbOut, cacheDir, config.thumbnails);
+        if (generated) {
+          if (generated.fromCache) summary.thumbnailsCached++;
+          else summary.thumbnailsGenerated++;
+          dirThumbs.set(sub.relPath, {
+            url: dirThumbHref(sub.relPath),
+            width: generated.width,
+            height: generated.height,
+          });
         }
+      }
+      if (!dirThumbs.has(sub.relPath)) {
+        const artOut = path.join(outDir, "_thumbs", ...sub.relPath.split("/"), "_dir.svg");
+        const generated = await writeDirectoryArt(sub.relPath, artOut, cacheDir, config.theme);
+        if (generated.fromCache) summary.directoryArtCached++;
+        else summary.directoryArtGenerated++;
+        dirThumbs.set(sub.relPath, {
+          url: dirArtHref(sub.relPath),
+          width: generated.width,
+          height: generated.height,
+        });
       }
       await processDirectory(sub);
     }
@@ -268,7 +315,7 @@ export async function buildSite(
 
   if (!options.quiet) {
     console.log(
-      `Built ${summary.directories} dir(s), ${summary.images} image(s) (${summary.thumbnailsGenerated} new thumbs, ${summary.thumbnailsCached} cached), ${summary.filesCopied} file(s) -> ${config.outDir}/ in ${summary.durationMs}ms`,
+      `Built ${summary.directories} dir(s), ${summary.images} image(s) (${summary.thumbnailsGenerated} new thumbs, ${summary.thumbnailsCached} cached, ${summary.directoryArtGenerated} new dir art, ${summary.directoryArtCached} art cached), ${summary.filesCopied} file(s) -> ${config.outDir}/ in ${summary.durationMs}ms`,
     );
   }
 

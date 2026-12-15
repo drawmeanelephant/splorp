@@ -1,5 +1,6 @@
 import type { BlorpConfig, ThemeConfig } from "./config.ts";
 import { encodePathSegments, formatBytes, stripExtension, type DirectoryNode, type FileEntry } from "./files.ts";
+import { fileKindIcon, identityUrl, renderBrandMark, renderIcon } from "./identity.ts";
 
 export interface ThumbInfo {
   url: string;
@@ -100,20 +101,27 @@ function renderLayout(opts: {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(opts.pageTitle)}</title>
+  <link rel="icon" href="${identityUrl("marks/favicon.svg")}" type="image/svg+xml">
   <link rel="stylesheet" href="/_assets/style.css">
   ${turnstileScript}
 </head>
 <body>
   <header class="site-header">
-    <a class="site-brand" href="/">${escapeHtml(opts.config.siteName)}</a>
+    <a class="site-brand" href="/">${renderBrandMark()}<span>${escapeHtml(opts.config.siteName)}</span></a>
+    <span class="site-tagline">Files in. Internet out.</span>
   </header>
   <main class="container">
     ${opts.bodyHtml}
   </main>
   <footer class="site-footer">
-    <span>${escapeHtml(opts.config.copyright)}</span>
-    <span class="footer-sep">·</span>
-    <span>Splorp</span>
+    <a class="splorp-stamp" href="https://splorp.filed.fyi/" target="_blank" rel="noopener">
+      <img src="${identityUrl("marks/splorpstamp.svg")}" width="320" height="82" alt="This media has been Splorped." loading="lazy">
+    </a>
+    <div class="site-footer-meta">
+      <span>${escapeHtml(opts.config.copyright)}</span>
+      <span class="footer-sep">·</span>
+      <span>Splorp</span>
+    </div>
   </footer>
   <script src="/_assets/app.js" defer></script>
 </body>
@@ -146,7 +154,7 @@ export function renderDirectoryPage(opts: {
         const thumb = dirThumbs.get(sub.relPath);
         const imgTag = thumb
           ? `<img src="${thumb.url}" width="${thumb.width}" height="${thumb.height}" alt="${escapeHtml(sub.name)}" loading="lazy">`
-          : `<div class="folder-icon" aria-hidden="true">/</div>`;
+          : `<div class="folder-icon">${renderIcon("folder")}</div>`;
         return `<a class="card dir-card" href="${dirHref(sub.relPath)}">${imgTag}<span class="card-label">${escapeHtml(sub.name)}/</span></a>`;
       })
       .join("\n");
@@ -175,7 +183,7 @@ export function renderDirectoryPage(opts: {
         (file) => `
 <li class="media-item">
   <div class="media-meta">
-    <span class="tag">AUDIO</span>
+    <span class="tag">${renderIcon(fileKindIcon("audio"), "tag-icon")}AUDIO</span>
     <a href="${rawHref(file.relPath)}">${escapeHtml(file.name)}</a>
     <span class="size">${formatBytes(file.size)}</span>
   </div>
@@ -192,7 +200,7 @@ export function renderDirectoryPage(opts: {
         (file) => `
 <li class="media-item">
   <div class="media-meta">
-    <span class="tag">VIDEO</span>
+    <span class="tag">${renderIcon(fileKindIcon("video"), "tag-icon")}VIDEO</span>
     <a href="${rawHref(file.relPath)}">${escapeHtml(file.name)}</a>
     <span class="size">${formatBytes(file.size)}</span>
   </div>
@@ -206,17 +214,17 @@ export function renderDirectoryPage(opts: {
   const fileRows: string[] = [];
   for (const file of dir.texts) {
     fileRows.push(
-      `<li><span class="tag">TEXT</span> <a href="${viewHref(file.relPath)}">${escapeHtml(stripExtension(file.name))}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
+      `<li><span class="tag">${renderIcon(fileKindIcon("text"), "tag-icon")}TEXT</span> <a href="${viewHref(file.relPath)}">${escapeHtml(stripExtension(file.name))}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
     );
   }
   for (const file of dir.code) {
     fileRows.push(
-      `<li><span class="tag">CODE</span> <a href="${viewHref(file.relPath)}">${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
+      `<li><span class="tag">${renderIcon(fileKindIcon("code"), "tag-icon")}CODE</span> <a href="${viewHref(file.relPath)}">${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
     );
   }
   for (const file of dir.archives) {
     fileRows.push(
-      `<li><span class="tag">ARCH</span> <a href="${rawHref(file.relPath)}" download>${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
+      `<li><span class="tag">${renderIcon(fileKindIcon("archive"), "tag-icon")}ARCH</span> <a href="${rawHref(file.relPath)}" download>${escapeHtml(file.name)}</a> <span class="size">${formatBytes(file.size)}</span></li>`,
     );
   }
 
@@ -332,7 +340,8 @@ export function renderNotFoundPage(config: BlorpConfig): string {
     config,
     pageTitle: `${config.siteName} - Not Found`,
     bodyHtml: `
-<section class="panel intro">
+<section class="panel intro not-found">
+  <img class="not-found-ident" src="${identityUrl("motion/ident.svg")}" width="640" height="360" alt="Splorp broadcast ident">
   <h1>Not Found</h1>
   <p>That page or file does not exist. <a href="/">Return to ${escapeHtml(config.siteName)}</a>.</p>
 </section>`,
@@ -375,13 +384,31 @@ a:hover {
 }
 
 .site-header {
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
   padding: 1.25rem 1rem 0.5rem;
 }
 .site-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+.site-brand-mark {
+  width: 34px;
+  height: 34px;
+  color: var(--accent);
+  flex: none;
+}
+.site-tagline {
+  color: var(--muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .container {
@@ -465,9 +492,15 @@ a:hover {
   object-fit: contain;
 }
 .folder-icon {
-  font-size: 1.5rem;
-  color: var(--muted);
-  line-height: 1;
+  display: grid;
+  place-items: center;
+  min-height: 90px;
+  color: var(--accent);
+}
+.folder-icon .splorp-icon {
+  width: 54px;
+  height: 54px;
+  opacity: 0.8;
 }
 .card-label {
   font-size: 0.9rem;
@@ -507,13 +540,26 @@ a:hover {
 }
 
 .tag {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.75rem;
   font-weight: 700;
   padding: 0.05rem 0.35rem;
   border: 1px solid var(--border);
   border-radius: 3px;
   color: var(--muted);
+}
+.splorp-icon {
+  width: 1.4em;
+  height: 1.4em;
+  vertical-align: middle;
+  color: var(--accent);
+  flex: none;
+}
+.tag-icon {
+  width: 1em;
+  height: 1em;
 }
 .size {
   color: var(--muted);
@@ -672,12 +718,37 @@ a:hover {
 }
 
 .site-footer {
-  text-align: center;
-  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 1.25rem 1rem;
   font-size: 0.8rem;
   color: var(--muted);
 }
 .footer-sep { margin: 0 0.4rem; }
+.splorp-stamp {
+  display: inline-block;
+  width: min(100%, 320px);
+  border-radius: 5px;
+}
+.splorp-stamp:hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.splorp-stamp img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.not-found-ident {
+  display: block;
+  width: min(100%, 640px);
+  height: auto;
+  margin: 0 auto 1rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
 `;
 }
 
